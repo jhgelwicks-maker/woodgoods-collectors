@@ -917,12 +917,37 @@ def main(argv=None):
         elif args.send_event:
             batch = [c for c in ready if match_name(c.get("organizer_event_name") or "").lower() == args.send_event.strip().lower()]
         else:
-            batch = ready
+            batch = unsent(ready, export)
+            print(f"sending {len(batch)} new or changed badge records ({len(ready) - len(batch)} already in the app as they are)")
+            if not batch: return out
         if not batch:
             sys.exit(f"no badge record for {args.send_one or args.send_event}")
         res = send_checks(batch) or {}
         if res.get("failed") and os.environ.get("GITHUB_ACTIONS"):
             print(f"::warning::{len(res['failed'])} badge records saved but not applied; the next weekly run retries them")
+        if res.get("refused"):
+            if os.environ.get("GITHUB_ACTIONS"):
+                print(f"::warning::{len(res['refused'])} of {len(batch)} badge records not saved; the next weekly run resends them")
+            if len(res["refused"]) * 2 > len(batch):     # most of them refused: the app is down or rejecting the payload
+                sys.exit(f"app refused {len(res['refused'])} of {len(batch)} badge records, e.g. {res['refused'][0]}")
+    return out
+
+
+def unsent(ready, export):
+    """The records the app doesn't hold yet as they are: new, changed (anything but checked_at), or saved but never applied.
+    A grey 'not checked' badge has nothing to apply, so an unchanged one is never resent. The app takes ~7 s a record, and
+    resending all ~1,150 every week took over 2 hours. Needs the export's event_confirmations; without it everything goes."""
+    f = export / "event_confirmations.jsonl"
+    if not f.exists():
+        return ready
+    have = {c["app_dedupe_key"]: c for c in map(json.loads, open(f))}
+    norm = lambda v: json.dumps(v, default=str, sort_keys=True)
+    out = []
+    for c in ready:
+        h = have.get(c["app_dedupe_key"])
+        if (h is None or any(norm(v) != norm(h.get(k)) for k, v in c.items() if k != "checked_at")
+                or (not h.get("applied_at") and c["status"] != "unchecked")):
+            out.append(c)
     return out
 
 
@@ -1020,46 +1045,83 @@ def ingest_settings():
     return env.get("INGEST_URL", "https://opswg.lovable.app/api/public/ingest"), env["INGEST_KEY"]
 
 
+def _post_checks(url, key, ctx, recs):
+    """One POST of badge records; returns (reply, None) or (None, why it failed)."""
+    import urllib.request, urllib.error
+    body = json.dumps({"source": "organizer-check", "confirmations": recs}, default=str).encode()
+    req = urllib.request.Request(url, data=body, method="POST",
+                                 headers={"x-ingest-key": key, "Content-Type": "application/json", "user-agent": "woodgoods-collectors"})
+    try:
+        with urllib.request.urlopen(req, timeout=300, context=ctx) as resp:
+            return json.loads(resp.read() or b"{}"), None
+    except urllib.error.HTTPError as e:
+        return None, f"HTTP {e.code} {e.read()[:300]!r}"
+    except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as e:   # timeout, dropped connection, bad JSON
+        return None, f"{type(e).__name__}: {e}"
+
+
 def send_checks(batch, size=10):
     """POST {"source": "organizer-check", "confirmations": [...]} in batches; print what the app says it saved. The app
     takes ~4 s per new record (links, copies, hiding; the slow recomputes are queued for its background job), so 10 per
-    request stays well inside the request timeout."""
-    import urllib.request, urllib.error, ssl
+    request stays well inside the request timeout. A request the app refuses or drops never stops the run (it used to
+    end every weekly run partway, 2026-11): its records are resent one at a time, each tried 3 times, and only the ones
+    that still fail are listed."""
+    import ssl, time
     url, key = ingest_settings()
     try:                                             # this Mac's Python has no system certificates; certifi's bundle works
         import certifi
         ctx = ssl.create_default_context(cafile=certifi.where())
     except ImportError:
         ctx = ssl.create_default_context()
-    saved, applied, failed, queued = 0, 0, [], 0
+    saved, applied, failed, queued, refused = 0, 0, [], 0, []
     by_key = {c["app_dedupe_key"]: c for c in batch}
     for i in range(0, len(batch), size):
-        body = json.dumps({"source": "organizer-check", "confirmations": batch[i:i + size]}, default=str).encode()
-        req = urllib.request.Request(url, data=body, method="POST",
-                                     headers={"x-ingest-key": key, "Content-Type": "application/json", "user-agent": "woodgoods-collectors"})
-        try:
-            with urllib.request.urlopen(req, timeout=300, context=ctx) as resp:
-                reply = json.loads(resp.read() or b"{}")
-        except urllib.error.HTTPError as e:
-            sys.exit(f"app refused the badge records: HTTP {e.code} {e.read()[:300]!r}")
+        part = batch[i:i + size]
+        reply, why = _post_checks(url, key, ctx, part)
+        if why and size == 1:
+            for wait in (10, 30):                    # a single record: two more tries after a pause
+                time.sleep(wait)
+                reply, why = _post_checks(url, key, ctx, part)
+                if not why: break
+        if why:
+            if size > 1:
+                print(f"  batch {i // size + 1} not taken ({why}); resending its {len(part)} records one at a time")
+                r = send_checks(part, size=1)
+                saved += r["saved"]; applied += r["applied"]; failed += r["failed"]; refused += r["refused"]
+            else:
+                print(f"  NOT SAVED {part[0]['app_dedupe_key']}: {why}")
+                refused.append(f"{part[0]['app_dedupe_key']}: {why}")
+            continue
         saved += int(reply.get("saved") or 0)
         applied += int(reply.get("applied") or 0)
         failed += [str(e) for e in reply.get("errors") or []]
         queued += len(reply.get("queued") or [])
+        errs = reply.get("errors") or []
         print(f"  sent {len(batch[i:i + size])}: saved {reply.get('saved')}, applied {reply.get('applied')}, "
-              f"queued {len(reply.get('queued') or [])}, errors {len(reply.get('errors') or [])}")
-    # a record the app saved but couldn't apply in time (its 30-second limit) gets one more try on its own
+              f"queued {len(reply.get('queued') or [])}, errors {len(errs)}"
+              + (f" (e.g. {str(errs[0]).split(': ', 1)[-1][:120]})" if errs else ""))
+    # a record the app saved but couldn't apply in time (its 30-second limit) gets one more try on its own; 5 failing in
+    # a row means the app's apply step itself is timing out (2026-11-30: "canceling statement due to statement timeout"
+    # even for one record), so the rest wait for next week's run, which resends every record not applied yet
     retry = [by_key[k] for k in dict.fromkeys(str(e).split(": ", 1)[0] for e in failed) if k in by_key] if size > 1 else []
     if retry:
         print(f"  retrying {len(retry)} not applied, one at a time")
-        failed = []
-        for c in retry:
+        before, failed, in_a_row = failed, [], 0
+        for n, c in enumerate(retry):
+            if in_a_row >= 5:
+                left = {x["app_dedupe_key"] for x in retry[n:]}
+                failed += [e for e in before if str(e).split(": ", 1)[0] in left]
+                print(f"  {len(left)} retries skipped: the app's apply step keeps timing out; next week's run resends them")
+                break
             r = send_checks([c], size=1)
-            applied += r["applied"]; failed += r["failed"]
+            applied += r["applied"]; failed += r["failed"]; refused += r["refused"]
+            in_a_row = in_a_row + 1 if (r["failed"] or r["refused"]) else 0
     # 'saved' = the badge is stored; 'applied' = the app also linked history / copied data / hid placeholders for it
-    print(f"badge records saved: {saved} of {len(batch)}; applied: {applied}; queued for the app's background job: {queued}")
-    for e in failed: print(f"  NOT APPLIED {e}")
-    return {"saved": saved, "applied": applied, "failed": failed}
+    print(f"badge records saved: {saved} of {len(batch)}; applied: {applied}; queued for the app's background job: {queued}"
+          + (f"; not saved: {len(refused)}" if refused else ""))
+    if size > 1:
+        for e in failed: print(f"  NOT APPLIED {e}")
+    return {"saved": saved, "applied": applied, "failed": failed, "refused": refused}
 
 
 if __name__ == "__main__":

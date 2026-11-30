@@ -49,11 +49,12 @@ jobs:
         id: rows
         continue-on-error: true   # no rows when the lacrosse step failed: nothing to check this week
         with: { name: lacrosse-rows, path: rows }
-      - name: Pull the app's events, history and venues
+      - name: Pull the app's events, history, venues and current badges
         if: ${{ steps.rows.outcome == 'success' }}
         env:
           EXPORT_KEY: ${{ secrets.EXPORT_KEY }}
-        run: python tools/backup_db.py --tables event_candidates event_history venues --out export
+        # event_confirmations: badges the app already holds unchanged are not sent again (most of them, every week)
+        run: python tools/backup_db.py --tables event_candidates event_history venues event_confirmations --out export
       - name: Match and send badges
         if: ${{ steps.rows.outcome == 'success' }}
         env:

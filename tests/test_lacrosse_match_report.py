@@ -399,6 +399,65 @@ def test_records_not_applied_get_one_more_try_alone(monkeypatch):
     assert calls == [3, 1] and res["applied"] == 3 and res["failed"] == []
 
 
+def test_retries_stop_when_the_app_keeps_timing_out(monkeypatch):
+    calls = []
+    class Resp:
+        def __init__(self, keys): self.keys = keys
+        def read(self):
+            return json.dumps({"saved": len(self.keys), "applied": 0,
+                               "errors": [f"{k}: apply failed: canceling statement due to statement timeout" for k in self.keys]}).encode()
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    def fake_urlopen(req, timeout=0, context=None):
+        keys = [c["app_dedupe_key"] for c in json.loads(req.data)["confirmations"]]; calls.append(len(keys)); return Resp(keys)
+    import urllib.request
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setenv("INGEST_URL", "https://app.test/api/public/ingest"); monkeypatch.setenv("INGEST_KEY", "test-key")
+    res = L.send_checks([{"app_dedupe_key": str(i), "status": "confirmed"} for i in range(20)], size=10)
+    assert calls == [10, 10, 1, 1, 1, 1, 1] and res["saved"] == 20 and len(res["failed"]) == 20
+
+
+def test_only_new_changed_or_unapplied_badges_are_resent(tmp_path):
+    held = [{"app_dedupe_key": "same", "status": "confirmed", "badge": "g", "checked_at": "old", "applied_at": "t"},
+            {"app_dedupe_key": "grey", "status": "unchecked", "badge": "w", "checked_at": "old", "applied_at": None},
+            {"app_dedupe_key": "moved", "status": "confirmed", "badge": "g", "checked_at": "old", "applied_at": "t"},
+            {"app_dedupe_key": "stuck", "status": "confirmed", "badge": "g", "checked_at": "old", "applied_at": None}]
+    (tmp_path / "event_confirmations.jsonl").write_text("".join(json.dumps(h) + "\n" for h in held))
+    now = [{"app_dedupe_key": "same", "status": "confirmed", "badge": "g", "checked_at": "new"},
+           {"app_dedupe_key": "grey", "status": "unchecked", "badge": "w", "checked_at": "new"},
+           {"app_dedupe_key": "moved", "status": "date_moved", "badge": "y", "checked_at": "new"},
+           {"app_dedupe_key": "stuck", "status": "confirmed", "badge": "g", "checked_at": "new"},
+           {"app_dedupe_key": "fresh", "status": "new", "badge": "b", "checked_at": "new"}]
+    assert [c["app_dedupe_key"] for c in L.unsent(now, tmp_path)] == ["moved", "stuck", "fresh"]
+    (tmp_path / "event_confirmations.jsonl").unlink()
+    assert len(L.unsent(now, tmp_path)) == 5                  # no badge export: send everything, as before
+
+
+def test_a_refused_request_never_stops_the_run(monkeypatch):
+    # weekly runs of 2026-11 ended partway: one request the app refused (or dropped) quit the whole send
+    import urllib.request, urllib.error, time
+    calls = []
+    class Resp:
+        def __init__(self, n): self.n = n
+        def read(self): return json.dumps({"saved": self.n, "applied": self.n, "errors": []}).encode()
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    def fake_urlopen(req, timeout=0, context=None):
+        keys = [c["app_dedupe_key"] for c in json.loads(req.data)["confirmations"]]; calls.append(keys)
+        if len(keys) > 1 and "3" in keys:                    # the app refuses the batch holding record 3
+            raise urllib.error.HTTPError(req.full_url, 504, "Gateway Timeout", {}, None)
+        if "dead" in keys:                                    # this one never gets through, alone or in a batch
+            raise TimeoutError("timed out")
+        return Resp(len(keys))
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    monkeypatch.setenv("INGEST_URL", "https://app.test/api/public/ingest"); monkeypatch.setenv("INGEST_KEY", "test-key")
+    keys = [str(i) for i in range(10)] + ["dead"] + [str(i) for i in range(10, 20)]
+    res = L.send_checks([{"app_dedupe_key": k, "status": "confirmed"} for k in keys], size=5)
+    assert res["saved"] == 20 and [r.split(":")[0] for r in res["refused"]] == ["dead"]
+    assert calls.count(["dead"]) == 3 and ["15"] not in calls and ["14", "15", "16", "17", "18"] in calls   # later batches still sent whole
+
+
 def test_a_live_tourney_machine_listing_stays_and_takes_the_organizer_details(tmp_path):
     tm = {"source": "tourneymachine", "sport": "lacrosse", "status": "new", "name": "2026 Liberty National Elite Fall Classic",
           "start_date": D(SAT), "end_date": D(SAT + 1), "city": "Aston", "state": "PA", "city_states": ["Aston, PA"],

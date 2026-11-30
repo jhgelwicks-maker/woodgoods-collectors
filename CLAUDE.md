@@ -86,6 +86,10 @@ collectors whose required key is missing.
   even if one failed): pulls event_candidates/event_history/venues with `EXPORT_KEY`, runs `tools/lacrosse_match_report.py`
   on that week's organizer-site rows (artifact from the woodgoods_lacrosse step) and sends the badge records. A scrape
   missing 3+ events and >30% of an organizer's app events retires nothing as gone; records not applied are retried once.
+  Only badges the app doesn't already hold unchanged are sent (export's event_confirmations; ~330 of ~1,150 a week). A refused
+  or dropped request never stops the send (it ended every run partway in Nov 2026); one-at-a-time retries stop after 5 failures
+  in a row. Open on 2026-11-30: the app saves every badge but its apply step fails with "statement timeout" on about half the
+  new/confirmed ones (Lovable to fix); unapplied records are resent each week.
 - `backfill.yml`: manual. Inputs start/end/shard_size. Plan job builds the matrix newest-first.
 - `found-sites-crawl.yml`: manual only, meant to run once. Crawls every organizer in `collectors/organizers/lacrosse_websites.json`
   (82 sites found by `tools/web_confirm.py`'s Brave searches, with the event pages found there as start pages), default ONE job
