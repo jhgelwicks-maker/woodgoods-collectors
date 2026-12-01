@@ -58,8 +58,10 @@ jobs:
       - name: Pull the app's events, history, venues and current badges
         env:
           EXPORT_KEY: ${{ secrets.EXPORT_KEY }}
-        # event_confirmations: badges the app already holds unchanged are not sent again (most of them, every week)
-        run: python tools/backup_db.py --tables event_candidates event_history venues event_confirmations --out export
+        # event_confirmations: badges the app already holds unchanged are not sent again (most of them, every week).
+        # --sport lacrosse: the badges only use lacrosse events and history (33 MB of history instead of ~500 MB; the
+        # app's disk-read allowance ran out on 2026-11-30 and the whole app slowed to a crawl)
+        run: python tools/backup_db.py --tables event_candidates event_history venues event_confirmations --sport lacrosse --out export
       - name: Crawl the found organizer websites (nothing sent yet)
         id: crawl
         continue-on-error: true   # a failed crawl never stops the scrapers' badges
@@ -83,7 +85,7 @@ jobs:
         if: ${{ steps.pre.outcome == 'success' }}
         env:
           EXPORT_KEY: ${{ secrets.EXPORT_KEY }}
-        run: python tools/backup_db.py --tables event_candidates --out export
+        run: python tools/backup_db.py --tables event_candidates --sport lacrosse --out export
       - name: Match and send badges
         if: ${{ steps.rows.outcome == 'success' || hashFiles('crawl/sent.jsonl') != '' }}
         env:

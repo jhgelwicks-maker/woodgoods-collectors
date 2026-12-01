@@ -2,6 +2,7 @@
 
     python tools/backup_db.py
     python tools/backup_db.py --tables event_candidates event_history venues --out DIR    # just these, into DIR
+    python tools/backup_db.py --tables event_candidates event_history --sport lacrosse --out DIR   # lacrosse rows only
 
 Settings: ~/WoodGoodsAI/.export.env (EXPORT_KEY=..., optional EXPORT_URL=...), never committed.
 Output:   ~/WoodGoodsAI/backup/db/current/<table>.jsonl  every row, every column (restore copy)
@@ -98,29 +99,46 @@ def main():
     big = ", ".join(f"{k} {v:,}" for k, v in sorted(counts.items(), key=lambda kv: -kv[1])[:4])
     log(f"ok: {len(counts)} tables, {sum(counts.values()):,} rows in {(time.time() - t0) / 60:.1f} min ({big})")
 
-def pull(tables, out):
-    """Just these tables into out/<table>.jsonl (the weekly badge step: event_candidates, event_history, venues)."""
+SPORT_TABLES = ("event_candidates", "event_history")   # the tables with a sport column
+
+
+def of_sport(r, sport):
+    return (r.get("sport") or "").lower().startswith(sport)
+
+
+def pull(tables, out, sport=None):
+    """Just these tables into out/<table>.jsonl (the weekly badge step: event_candidates, event_history, venues).
+    With sport, event_candidates and event_history keep only that sport's rows (lacrosse: 33 MB of history instead of
+    ~500 MB). The app is asked to filter (export ?sport=); if it ignores the filter every row still comes down and is
+    filtered here, so the files are the same either way, only the download is bigger."""
     url, key = settings()
     os.makedirs(out, exist_ok=True)
     have = {t["name"]: t["rows"] for t in get(url, key)["tables"]}
+    sport = (sport or "").lower() or None
     for name in tables:
-        n, after = 0, None
+        want = sport if name in SPORT_TABLES else None
+        n, kept, other, after = 0, 0, 0, None
         with open(os.path.join(out, f"{name}.jsonl"), "w") as f:
             while True:
-                page = get(url, key, table=name, after=after, limit=PAGE)
+                page = get(url, key, table=name, after=after, limit=PAGE, sport=want)
                 for r in page["rows"]:
-                    f.write(json.dumps(r) + "\n")
+                    if want and not of_sport(r, want):
+                        other += 1; continue
+                    f.write(json.dumps(r) + "\n"); kept += 1
                 n += len(page["rows"]); after = page.get("next_after")
                 if not after: break
-        if n < have.get(name, 0):
+        if not want and n < have.get(name, 0):
             raise RuntimeError(f"{name}: got {n} rows, app reported {have[name]}")
-        print(f"{name}: {n:,} rows", flush=True)
+        how = "" if not want else (f" ({want} only; the app filtered)" if not other else
+                                   f" ({want} only; the app sent all {n:,} rows, {other:,} dropped here)")
+        print(f"{name}: {kept:,} rows{how}", flush=True)
 
 
 if __name__ == "__main__":
     if "--tables" in sys.argv:
         args = sys.argv[sys.argv.index("--tables") + 1:]
-        out = args[args.index("--out") + 1] if "--out" in args else "export"
-        pull([a for a in args[:args.index("--out")] if a] if "--out" in args else args, out)
+        opt = lambda flag, default=None: args[args.index(flag) + 1] if flag in args else default
+        names = [a for a in args[:min([args.index(f) for f in ("--out", "--sport") if f in args] or [len(args)])] if a]
+        pull(names, opt("--out", "export"), opt("--sport"))
     else:
         main()

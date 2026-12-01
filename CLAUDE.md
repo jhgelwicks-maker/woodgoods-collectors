@@ -83,7 +83,8 @@ collectors whose required key is missing.
 - `organizers-eval.yml`: manual or on push to `eval/find-organizer`; measures Find Organizer accuracy and cost.
 
 - `weekly.yml`: Mon 06:00 UTC, matrix over the five sources, fail-fast off. Then the `badges` job (after every source,
-  even if one failed): pulls event_candidates/event_history/venues/event_confirmations with `EXPORT_KEY`, crawls the found
+  even if one failed): pulls event_candidates/event_history (lacrosse only: `backup_db.py --sport lacrosse`; full history is
+  ~500 MB, lacrosse 33 MB)/venues/event_confirmations with `EXPORT_KEY`, crawls the found
   organizer websites (`lacrosse_websites.json`, same steps as found-sites-crawl.yml, weekly since 2026-11-30, ~2h cap) and
   sends their matched/plainly-new events, then runs `tools/lacrosse_match_report.py` on the 14 scrapers' rows (artifact from
   the woodgoods_lacrosse step) + the crawl's `sent.jsonl` and sends the badge records. Crawled (org-) rows never count as
@@ -135,6 +136,9 @@ collectors whose required key is missing.
 - Database backup: `tools/backup_db.py` pulls every table from the app's read-only `GET /api/public/export`
   (header `x-export-key`, 1,000 rows per page) into `~/WoodGoodsAI/backup/db/current` (+ `previous`).
   Runs Mondays 09:00 via `~/Library/LaunchAgents/com.woodgoods.dbbackup.plist`, and after every local backfill.
+  (2026-12-01: that LaunchAgent is not on Priyan's Mac; last backup there was by hand on Oct 27.) On 2026-11-30 the app's
+  disk-read allowance ran out and every page took 4-44 s: keep big full downloads (backup, test exports) off Mondays, and
+  use `--sport lacrosse` for anything lacrosse-only. The export accepts `?sport=` but ignored it on 2026-12-01 (asked Lovable).
   Log: `~/WoodGoodsAI/backup/logs/db-backup.log`.
 
 ## Decisions already made (don't relitigate without reason)

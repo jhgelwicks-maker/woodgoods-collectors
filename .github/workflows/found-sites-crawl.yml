@@ -46,7 +46,7 @@ jobs:
       - name: Pull the app's events, history and venues
         env:
           EXPORT_KEY: ${{ secrets.EXPORT_KEY }}
-        run: python tools/backup_db.py --tables event_candidates event_history venues --out export
+        run: python tools/backup_db.py --tables event_candidates event_history venues --sport lacrosse --out export
       - name: Crawl shard ${{ matrix.shard }} (nothing sent yet)
         # --stop-after 320: no new site is started after 5h20m, so the steps below always finish inside the 6-hour limit
         run: >
@@ -62,7 +62,7 @@ jobs:
       - name: Pull the app's events again (now with the rows just sent)
         env:
           EXPORT_KEY: ${{ secrets.EXPORT_KEY }}
-        run: python tools/backup_db.py --tables event_candidates --out export
+        run: python tools/backup_db.py --tables event_candidates --sport lacrosse --out export
       - name: Badges for the sent events and the app rows they match
         env:
           INGEST_URL: ${{ secrets.INGEST_URL }}
