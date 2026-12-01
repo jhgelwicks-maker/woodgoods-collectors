@@ -548,3 +548,30 @@ def test_rows_no_organizer_site_confirms_get_a_grey_badge(tmp_path):
     assert "last year's Tourney Machine event" in recs["recurrence:h9"]["badge_description"]
     assert recs["recurrence:h8"]["badge"] == "⚪ Predicted from last year · not on organizer site yet"
     assert recs["tourneymachine:h7"]["badge"] == "⚪ Tourney Machine listing · not checked"
+
+
+def test_a_crawled_row_named_after_its_organizer_is_hidden(tmp_path):
+    # an early crawl turned Top Threat's 'Overview' blocks into events called 'Top Threat Tournaments' (2026-12-01)
+    import datetime as dt
+    tt = {"source": "org-top-threat-tournaments", "organizer_name": "Top Threat Tournaments"}
+    app = [{**tt, "dedupe_key": "org-top-threat-tournaments:tt-dec6", "name": "Top Threat Tournaments", "start_date": "2026-12-06",
+            "city": "Hillsborough", "state": "NJ", "status": "new"},
+           {**tt, "dedupe_key": "org-top-threat-tournaments:tt-oct30", "name": "Top Threat Tournaments", "start_date": "2027-10-30",
+            "status": "new"},
+           {**tt, "dedupe_key": "org-top-threat-tournaments:north-pole", "name": "Merry Laxmas North Pole Cup", "start_date": "2026-12-06",
+            "city": "Hillsborough", "state": "NJ", "status": "new"},
+           {"source": "org-reindeer", "organizer_name": "The Reindeer Games Lacrosse Tournament", "dedupe_key": "org-reindeer:rg",
+            "name": "The Reindeer Games Lacrosse Tournament", "start_date": "2026-12-21", "status": "new"}]
+    (tmp_path / "event_candidates.jsonl").write_text("".join(json.dumps(a) + "\n" for a in app))
+    scr = [{**tt, "source_event_id": "north-pole", "name": "Merry Laxmas North Pole Cup", "start_date": dt.date(2026, 12, 6),
+            "city_states": ["Hillsborough, NJ"]},
+           {**tt, "source_event_id": "south-star", "name": "South Star Showcase", "start_date": dt.date(2026, 12, 4),
+            "city_states": ["Milton, GA"]}]
+    pairs = {a["dedupe_key"]: r and r["source_event_id"] for a, r in L.leftover_rows(tmp_path, scr, dt.date(2026, 12, 1))}
+    # the Dec 6 row was Merry Laxmas North Pole (same day, same town); the Oct 30 one has no current row: retired
+    assert pairs == {"org-top-threat-tournaments:tt-dec6": "north-pole", "org-top-threat-tournaments:tt-oct30": None}
+    _, recs = L.leftover_records(L.leftover_rows(tmp_path, scr, dt.date(2026, 12, 1)), "2026-12-01")
+    by = {r["app_dedupe_key"]: r for r in recs}
+    assert by["org-top-threat-tournaments:tt-dec6"]["replaced_by"] == "org-top-threat-tournaments:north-pole"
+    assert by["org-top-threat-tournaments:tt-oct30"]["retire"] and "named after the organizer" in by["org-top-threat-tournaments:tt-oct30"]["badge"]
+    # a one-event site named for its tournament is never touched, even in a week its site was not read

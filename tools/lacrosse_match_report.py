@@ -509,6 +509,13 @@ def badge(status, r, a, res, off, pc):
 SITE_NOTE = re.compile(r"\s+[-–—]\s+site\s+\d+$", re.I)
 
 
+def named_as_organizer(a):
+    """A crawled row whose name is only its organizer's ('Top Threat Tournaments'): an early crawl took a page heading
+    ('Overview') for an event and named it after the organizer (fixed 2026-12-01). Not an event name; never sent now."""
+    canon = lambda s: re.sub(r"[^a-z0-9]", "", (s or "").lower())
+    return str(a.get("source") or "").startswith("org-") and bool(canon(a.get("name"))) and canon(a.get("name")) == canon(a.get("organizer_name"))
+
+
 def leftover_rows(export_dir, scr, today):
     """Organizer rows the app still shows that this scrape no longer produces: a row's id is its event + date + venue
     (else town), so when a scraper learns the venue ('Fall Classic (Boys) – Site 2' at NEBC, first sent as just
@@ -546,6 +553,16 @@ def leftover_rows(export_dir, scr, today):
         if not sibs and any(base(r["name"]) == base(a.get("name")) and _date(r["start_date"]) == s0 for r in scr):
             continue                                   # its current row isn't in the app yet: wait for it
         town = [r for r in sibs if _town_key(r.get("city")) and _town_key(r.get("city")) == _town_key(a.get("city"))]
+        # only on a site that lists other, named events this week: a one-event site named for its tournament (The
+        # Reindeer Games Lacrosse Tournament) rightly carries the organizer's name, and a week it fails to load retires nothing
+        if not sibs and named_as_organizer(a) and any(r["source"] == a["source"] and not named_as_organizer(r) for r in scr):
+            # the event it really was: the one organizer row in the app on that date (in its town, when it has one);
+            # else it is retired, never left showing the organizer's name as an event
+            t = _town_key(_city_state(a)[0])
+            day = [r for r in scr if r["source"] == a["source"] and r["start_date"] == s0
+                   and f"{r['source']}:{r['source_event_id']}" in in_app and not named_as_organizer(r)
+                   and (not t or _town_key(_city_state(r)[0]) == t)]
+            out.append((a, day[0] if len(day) == 1 else None)); continue
         if not sibs and (a["source"] in partial or a["source"].startswith("org-")):
             continue                                   # the crawl reads a few pages per site: not seeing an event isn't 'gone'
         out.append((a, (town if len(town) == 1 else sibs or [None])[0]))
@@ -561,6 +578,10 @@ def leftover_records(pairs, now):
         if r:
             status, bdg = "OLD COPY", "⚪ Old copy · replaced by the current organizer row"
             means = f"An earlier version of {r['name']} ({place(r)}) from the organizer's website; hidden in favour of {key}."
+        elif named_as_organizer(a):
+            status, bdg = "GONE FROM ORGANIZER SITE", "⚪ Not an event · named after the organizer"
+            means = ("An early read of the organizer's website named this row after the organizer, not an event "
+                     "(a page heading taken for an event); hidden.")
         else:
             status, bdg = "GONE FROM ORGANIZER SITE", "⚪ No longer on organizer website"
             means = "Came from the organizer's website, which no longer lists it (renamed, moved or cancelled); hidden."

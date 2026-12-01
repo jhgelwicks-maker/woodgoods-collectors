@@ -110,6 +110,11 @@ collectors whose required key is missing.
   event_candidates -> report `--matched-only --send` on `sent.jsonl` (badges; placeholders hidden behind organizer rows; no
   grey/not-on-site/retire records). Junk guards in the crawl: news/recruiting/camp pages, taglines, share links, venue-as-name,
   office-address towns (postal line on every page), conflicting dates on one site, copies and division lines merged.
+  Since 2026-12-01 (Top Threat Tournaments): number-only card dates ('12/4/2026') are read when a page has no month-name
+  dates; a page heading ('Overview') is renamed to the organizer only on a one-event site; label-only names ('divisions and
+  pricing', 'Youth (2034/2035)') are dropped; look-alike names with their own event pages stay two events; event-page towns
+  only when the listing gives none. The badge report hides org- rows named after their organizer (old copy of that day's
+  row, else retired) on sites that list other events that week.
   Full local dry run 2026-10-30: 164 crawled -> 77 pass (56 matched to app rows, 21 new). No artifacts (rows hold contacts).
 
 ## Mac-side setup (outside the repo, private)

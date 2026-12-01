@@ -71,6 +71,17 @@ JUNK_NAME = re.compile(r"(:\s*$)|^(location|locations|dates?|when|where|venue|ad
 
 
 # a page heading, not an event, when it is the whole name ("Events", "Upcoming Events"); "Tournament of Champions" stays
+# a block heading that only names parts of an event page or its divisions, no event: 'divisions and pricing',
+# 'Youth (2034/2035)', 'High School and Middle School' (Top Threat's season page, 2026-12-01)
+LABEL_WORD = re.compile(r"\b(?:divisions?|pricing|prices?|costs?|fees?|overview|information|info|details|registration|schedules?|rules|"
+                        r"format|ages?|age\s+groups?|levels?|grades?|youth|high\s*school|middle\s*school|varsity|jv|boys|girls|"
+                        r"and|or|the)\b|(?:19|20)\d\d|\d+", re.I)
+
+
+def label_only(name):
+    return bool(name) and not re.sub(r"[\W_]+", "", LABEL_WORD.sub(" ", name))
+
+
 HEADING_NAME = re.compile(r"^(?:all\s+|upcoming\s+|our\s+|featured\s+)?(?:events?|tournaments?|showcases?|calendar|schedule|programs?)$", re.I)
 
 
@@ -140,12 +151,24 @@ def _differ(na, nb):
     return False
 
 
+def _own_pages_differ(a, b):
+    """Both listings link to their own event page on the organizer's site, and the pages differ: two events
+    ('Taste of the Midwest' /event/taste-of-the-midwest/ and 'Taste of the Midwest - Southern Exposure'
+    /event/taste-of-the-midwest-southern-exposure/; 'Morgan's Jam' and 'Morgan's Southern Jam' on one weekend)."""
+    da, db = a.get("detail"), b.get("detail")
+    if not da or not db or PLATFORM.search(da) or PLATFORM.search(db): return False
+    if site_of(da) != site_of(a["page"]) or site_of(db) != site_of(b["page"]): return False
+    key = lambda u: u.split("?")[0].rstrip("/").replace("://www.", "://")
+    return key(da) != key(db)
+
+
 def same_event(a, b):
     """Two listings of one event on one organizer's site: same start (and end, when both say), and the names share a
     word once the organizer's and generic words are set aside, with no youth/high-school or boys/girls difference
     ('PLC Fall Championships' = 'Fall Pinnacle Lacrosse Championships'; 'Youth Fall Invitational' != 'Fall High School
     Invitational')."""
     if a["start"] != b["start"] or (a.get("end") and b.get("end") and abs((a["end"] - b["end"]).days) > 3): return False
+    if _own_pages_differ(a, b): return False
     na, nb = a["name"], b["name"]
     for rx in (LEVEL, GENDER_WORD):
         la = {re.sub(r"\W|s$", "", x.lower()) for x in rx.findall(na)}; lb = {re.sub(r"\W|s$", "", x.lower()) for x in rx.findall(nb)}
@@ -197,7 +220,7 @@ def drop_conflicts(events):
     for i, a in enumerate(events):
         for b in events[i + 1:]:
             if a["start"] == b["start"] or abs((a["start"] - b["start"]).days) > 60: continue
-            if name_key(a["name"]) == name_key(b["name"]): continue
+            if name_key(a["name"]) == name_key(b["name"]) or _own_pages_differ(a, b): continue
             org = _org_words(a.get("org", ""))
             wa, wb = _words(a["name"]) - org, _words(b["name"]) - org
             if min(len(wa), len(wb)) >= 2 and (wa <= wb or wb <= wa) and not re.search(r"\d", " ".join(wa ^ wb)):
@@ -389,7 +412,7 @@ def _block_title(el, date_str):
         for tag in el.find_all(tags):
             t = X.clean(tag.get_text(" ", strip=True))
             if date_str and date_str in t: t = t.split(date_str)[0].strip(" -–|:,")    # name ends where the date starts
-            if len(t) >= 5 and not MORE_LINK.match(t) and not X.DATE_TEXT.fullmatch(t) and t != date_str and not X.EMAIL.search(t):
+            if len(t) >= 5 and not MORE_LINK.match(t) and not X.DATE_TEXT.fullmatch(t) and not X.NUM_DATE_FULL.fullmatch(t) and t != date_str and not X.EMAIL.search(t):
                 return t[:140]
     t = X.clean(el.get_text(" ", strip=True)).split(date_str)[0]
     t = X.WEEKDAY.sub(" ", t).strip(" -–|:,")              # "Saturday, November 7" has no name before the date
@@ -473,13 +496,23 @@ def event_blocks(html, page_url, today=None):
         if e["start"] and e["name"]:
             out.append({**e, "name": clean_name(e["name"]), "page": page_url, "detail": e.get("url"), "text": e.get("description") or "", "how": "schema.org"})
     if out: return out
+    # dates written with a month name first; a page with none of those may print its card dates as numbers ('12/4/2026')
+    return _dated_blocks(html, page_url, today, X.DATE_TEXT) or _dated_blocks(html, page_url, today, X.NUM_DATE_FULL)
+
+
+def _dated_blocks(html, page_url, today, date_re):
+    """The smallest page blocks that carry a date (date_re) and a title."""
+    out = []
+    numeric = date_re is X.NUM_DATE_FULL
     soup = BeautifulSoup(html or "", "lxml")
     for t in soup(["script", "style", "noscript", "svg", "header", "footer", "nav"]): t.decompose()
     _tidy_dom(soup)
     chosen = []
-    for node in soup.find_all(string=X.DATE_TEXT):
+    for node in soup.find_all(string=date_re):
+        # a number date only where it stands nearly alone ('12/4/2026', 'Dates: 6/12/2027 - 6/13/2027'), never inside a sentence
+        if numeric and len(X.clean(node)) > 40: continue
         el = node.parent
-        date_str = X.DATE_TEXT.search(X.clean(node)).group(0)
+        date_str = date_re.search(X.clean(node)).group(0)
         for _ in range(6):                              # climb until the block holds a real name (not just the date and a button)
             txt = X.clean(el.get_text(" ", strip=True))
             if el.name in ("article", "li", "tr") or _block_title(el, date_str): break
@@ -489,14 +522,14 @@ def event_blocks(html, page_url, today=None):
             if heads and len(el.parent.find_all(["h1", "h2", "h3", "h4", "h5"])) > heads: break
             # a card with a logo or a button is one event's box even when its name is only in the logo
             if (el.find("img") or el.find("a", href=True)) and \
-                    len(X.DATE_TEXT.findall(X.clean(el.parent.get_text(" ", strip=True)))) > len(X.DATE_TEXT.findall(txt)): break
+                    len(date_re.findall(X.clean(el.parent.get_text(" ", strip=True)))) > len(date_re.findall(txt)): break
             el = el.parent
         # widen from the name to the whole card (location, ages, address lines) while the card holds no other event
         for _ in range(3):
             par = el.parent
             if par is None or par.name in ("body", "html", "[document]"): break
             ptxt = X.clean(par.get_text(" ", strip=True))
-            if (len(ptxt) > 800 or len(X.DATE_TEXT.findall(ptxt)) > len(X.DATE_TEXT.findall(X.clean(el.get_text(" ", strip=True))))
+            if (len(ptxt) > 800 or len(date_re.findall(ptxt)) > len(date_re.findall(X.clean(el.get_text(" ", strip=True))))
                     or len(par.find_all(["h1", "h2", "h3", "h4", "h5"])) > max(1, len(el.find_all(["h1", "h2", "h3", "h4", "h5"])))):
                 break
             el = par
@@ -505,8 +538,8 @@ def event_blocks(html, page_url, today=None):
         chosen = [c for c in chosen if c not in el.descendants] + [el]
     for el in chosen:
         txt = X.clean(el.get_text(" ", strip=True))
-        m = X.DATE_TEXT.search(txt)
-        dates = X.find_dates(txt, today)
+        m = date_re.search(txt)
+        dates = X.find_dates(m.group(0) if numeric and m else txt, today)   # a number card: its own date, not 'Opens Nov 1'
         if not m or not dates: continue
         name = _block_title(el, m.group(0))
         name = clean_name(name) if name else None
@@ -550,9 +583,15 @@ def fields_from_text(ev):
     src = block if ev["address"] and ev["address"] in block else detail
     ev["venue_name"] = (ev.get("venue_name") or (X.venue_before(src, ev["address"]) if ev["address"] else None)
                         or _first(lambda t: next(iter(X.find_venue_names(t)), None), block, detail))
-    cs = X.find_city_states(ev["address"] or "") + X.find_city_states(block) + X.find_city_states(detail)
+    cs = X.find_city_states(ev["address"] or "") + X.find_city_states(block)
+    # the event page's towns only when the address and the listing gave none: the page also names teams ('Florida
+    # Chaos' -> 'Chaos, FL'), other events and the office, and every extra town makes the event look split
+    cs = cs or X.find_city_states(detail)
     if ev.get("city") and ev.get("state"): cs = [f"{ev['city']}, {ev['state']}"] + cs
-    ev["city_states"] = list(dict.fromkeys((ev.get("city_states") or []) + cs))[:4]
+    cs = list(dict.fromkeys((ev.get("city_states") or []) + cs))
+    # the event's name read into its town ('South Star Showcase Milton, GA' beside 'Milton, GA', from a page that prints
+    # the name and the town on two lines): keep the plain town. Two towns would also mark the event a split venue
+    ev["city_states"] = [c for c in cs if not any(o != c and c.endswith(" " + o) for o in cs)][:4]
     label = None
     for t in (block, detail):
         label, lo, hi, g = X.ages_gender(t, season)
@@ -681,10 +720,15 @@ def crawl_organizer(org, fetch=None, today=None, ai_client=None, ai_model="claud
         ev["org"] = org["name"]
         n = strip_org(ev["name"], org["name"])
         ev["name"] = n or name_from_url(ev.get("detail") or ev["page"]) or ""
-        # a one-event site's page heading ('Home') under an organizer named for its tournament (The Reindeer Games Lacrosse Tournament)
-        if re.fullmatch(r"(?i)home|overview|about|registration|(?:event\s+)?website|schedule", ev["name"]) and NEW_NAME.search(org["name"]):
+    heading = lambda n: re.fullmatch(r"(?i)home|overview|about|registration|(?:event\s+)?website|schedule", n or "")
+    one_event = not any(ev["name"] and not heading(ev["name"]) for ev in events)
+    for ev in events:
+        # a one-event site's page heading ('Home') under an organizer named for its tournament (The Reindeer Games Lacrosse
+        # Tournament). Only when the site shows no named event: Top Threat Tournaments lists 22, and its 'Overview'
+        # blocks became events called 'Top Threat Tournaments' (2026-12-01)
+        if heading(ev["name"]) and one_event and NEW_NAME.search(org["name"]):
             ev["name"] = org["name"]
-    events = [ev for ev in events if ev["name"] and not JUNK_NAME.search(ev["name"])
+    events = [ev for ev in events if ev["name"] and not JUNK_NAME.search(ev["name"]) and not (heading(ev["name"]) and not one_event) and not label_only(ev["name"])
               and not (FACILITY_NAME.search(ev["name"]) and not TOURNAMENT_WORD.search(ev["name"]))]
     events = merge_events(events, lambda u: page_title(fetch.get(u)) if u else None)
     events, unsure = drop_conflicts(events)
@@ -793,7 +837,7 @@ def to_row(org, ev, rec=None):
 # program/league/page label, it lasts a weekend, and it is not another organizer's event listed on a club's page
 NEW_NAME = re.compile(r"\b(tournaments?|tourney|classic|cup|showcases?|invitational|shoot-?out|\w*fest|challenge|championships?|bash|jamboree|"
                       r"brawl|sixes|6ixes|6'?s|7v7|throw-?down|battle|duel|clash|rumble|blast|frenzy|madness|havoc|bowl|slam|summit|qualifier|"
-                      r"mayhem|splash|games|derby|regional|face-?off|debut)\b", re.I)
+                      r"mayhem|splash|games|derby|regional|face-?off|debut|showdown|jam)\b", re.I)
 PROGRAM = re.compile(r"\b(seasons?|programs?|sessions?|skills|lab|soft\s*sticks|prep|pick-?up|practices?|training|leagues?|clinics?|camps?|"
                      r"registration|schedules?|information|rules|guide|format|overview|about|pricing|waivers?|lodging|search|website|home|"
                      r"tryouts?|prospect|id\s+day|recruiting|all\s+teams|contact|sell\s+out|asap|sign\s+up|register|individual)\b", re.I)

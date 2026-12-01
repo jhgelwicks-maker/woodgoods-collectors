@@ -28,6 +28,9 @@ DASH = re.compile(r"\s*[–—\-&/]\s*|\s+(?:to|thru|through|and)\s+", re.I)   #
 # separators: "7-8", "7 – 8", "7 to 8", "5th & 6th", "14th / 15th", "26th and 27th"
 DATE_TEXT = re.compile(rf"\b{MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s*\d{{4}})?(?:\s*(?:–|—|-|&|/|\bto\b|\bthru\b|\bthrough\b|\band\b)\s*(?:{MONTH}\s+)?\d{{1,2}}(?:st|nd|rd|th)?)?(?:,?\s*\d{{4}})?", re.I)
 NUM_DATE = re.compile(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?(?:\s*(?:–|—|-|to)\s*(?:(\d{1,2})/)?(\d{1,2})(?:/(\d{2,4}))?)?\b")
+# a card date printed only in numbers, with its year ('12/4/2026', '05/15/2027 - 5/16/2027'; Top Threat's cards). The year
+# is required so scores, fractions and '1/2 price' never count as dates.
+NUM_DATE_FULL = re.compile(r"\b\d{1,2}/\d{1,2}/(?:20)?\d{2}(?:\s*(?:–|—|-|to)\s*\d{1,2}/\d{1,2}(?:/(?:20)?\d{2})?)?\b")
 
 CITY_ST = re.compile(rf"\b([A-Z][A-Za-z.'’\-]+(?:\s+[A-Z][A-Za-z.'’\-]+){{0,3}}),\s*({_ST}|{_STNAME})\b(?:\s+\d{{5}})?")
 STREET = (r"(?:Road|Rd|Street|St|Avenue|Ave|Boulevard|Blvd|Drive|Dr|Lane|Ln|Way|Pike|Highway|Hwy|Parkway|Pkwy|Court|Ct|Circle|Cir|"

@@ -425,3 +425,75 @@ def test_saved_rows_are_read_back_with_dates_and_normalize(tmp_path):
     assert common.normalize(dict(rows[0]))["days"] == 2
     send, held = C.select_for_send(rows, {("CEM Events (NC LaxFest)", "NC LaxFest Session 2: BOYS", "2026-11-07"): "REVIEW"})
     assert [r["name"] for r in send] == ["NC LaxFest Session 2: BOYS"] and held == []
+
+
+# Top Threat Tournaments (2026-12-01): a React list of cards with number dates ('12/4/2026'), one event page per card,
+# 'Overview' / 'divisions and pricing' blocks on an old season page, and look-alike names on one weekend
+TT_SHELL = """<html><body><div id="events" class="ttl-builder-module"><!-- Rendered via React --></div></body></html>"""
+def _tt_card(name, date, town, slug):
+    return (f'<div class="event-wrap"><div class="event"><div class="event-details"><img class="event-logo" src="/logo.png">'
+            f'<div class="event-title"><h3>{name}</h3><p>{date}</p><p>{town}</p></div></div><div class="event-links">'
+            f'<a href="https://www.tt.test/event/{slug}/" class="btn">View</a>'
+            f'<a href="https://tt.teamsportsinfo.test/{slug}" class="btn">REGISTER NOW!</a></div></div></div>')
+TT_LIST = ("<html><body><div class='events-list'>"
+           + _tt_card("South Star Showcase", "12/4/2026", "Milton, GA", "south-star-showcase")
+           + _tt_card("Taste of the Midwest", "12/5/2026", "Stillwater, MN", "taste-of-the-midwest")
+           + _tt_card("Merry Laxmas North Pole", "12/06/2026", "Hillsborough, NJ", "merry-laxmas-north-pole")
+           + _tt_card("Taste of the Midwest - Southern Exposure", "12/12/2026", "Stillwater, MN", "taste-of-the-midwest-southern-exposure")
+           + _tt_card("Morgan's Jam", "06/26/2027 - 06/27/2027", "Basking Ridge, NJ", "morgans-jam")
+           + _tt_card("Morgan's Southern Jam", "06/26/2027 - 06/27/2027", "Apopka, FL", "morgans-southern-jam")
+           + "</div></body></html>")
+TT_SEASON = """<html><body><h1>Fall</h1>
+<div><h3>Overview</h3><p>Sunday, December 6, 2026 at Iron Peak Sports, Hillsborough, NJ. Girls lacrosse tournament.</p></div>
+<div><h3>divisions and pricing</h3><p>December 4, 2026: High School $95</p></div>
+<div><h3>Youth (2034/2035)</h3><p>September 30, 2027 deadline</p></div></body></html>"""
+def _tt_page(name, date):
+    return (f"<html><body><h1>{name}</h1><p>{date}</p><p>Girls lacrosse tournament for club teams.</p>"
+            "<p>Teams: Florida Chaos, Jersey Express</p><p>Questions: office in Morris Plains, NJ</p></body></html>")
+TT_PAGES = {f"https://www.tt.test/event/{s}/": _tt_page(n, d) for n, d, s in (
+    ("South Star Showcase", "December 4, 2026", "south-star-showcase"), ("Taste of the Midwest", "December 5, 2026", "taste-of-the-midwest"),
+    ("Merry Laxmas North Pole", "December 6, 2026", "merry-laxmas-north-pole"),
+    ("Taste of the Midwest - Southern Exposure", "December 12, 2026", "taste-of-the-midwest-southern-exposure"),
+    ("Morgan's Jam", "June 26 - 27, 2027", "morgans-jam"), ("Morgan's Southern Jam", "June 26 - 27, 2027", "morgans-southern-jam"))}
+TT_PAGES["https://www.tt.test/event-season/fall/"] = TT_SEASON
+
+
+class TTFetch:
+    render = True
+    def __init__(self): self.pages = 0
+    def get(self, url):
+        self.pages += 1
+        return TT_SHELL if url == "https://www.tt.test/" else TT_PAGES.get(url)
+    def rendered(self, url):
+        return TT_LIST if url == "https://www.tt.test/" else None
+
+
+def test_number_date_cards_from_a_javascript_list_are_events():
+    blocks = C.event_blocks(TT_LIST, "https://www.tt.test/", dt.date(2026, 12, 1))
+    got = {(b["name"], b["start"], b["end"]) for b in blocks}
+    assert ("South Star Showcase", dt.date(2026, 12, 4), dt.date(2026, 12, 4)) in got
+    assert ("Morgan's Jam", dt.date(2027, 6, 26), dt.date(2027, 6, 27)) in got and len(blocks) == 6
+    assert next(b for b in blocks if b["name"] == "South Star Showcase")["detail"] == "https://www.tt.test/event/south-star-showcase/"
+    # numbers inside a sentence, scores and '1/2 price' are never dates
+    assert C.event_blocks("<div><h3>Fall Brawl</h3><p>Won 12/4 and paid 1/2 price on our 2026 trip to see 3/10/2026 results</p></div>",
+                          "https://x.test/", dt.date(2026, 12, 1)) == []
+
+
+def test_an_organizer_site_with_many_events_never_names_one_after_the_organizer():
+    org = {**ORG, "slug": "top-threat-tournaments", "name": "Top Threat Tournaments", "website": "https://www.tt.test/",
+           "qualifies_vendor": False, "start_pages": ["https://www.tt.test/event-season/fall/"]}
+    res = C.crawl_organizer(org, fetch=TTFetch(), today=dt.date(2026, 12, 1), max_details=40)
+    names = sorted(e["name"] for e in res["events"])
+    assert "Top Threat Tournaments" not in names and "Overview" not in names
+    assert not any(C.label_only(n) for n in names)                    # 'divisions and pricing', 'Youth (2034/2035)'
+    # look-alike names with their own event pages stay two events, and neither is dropped as a date conflict
+    assert {"Taste of the Midwest", "Taste of the Midwest - Southern Exposure", "Morgan's Jam", "Morgan's Southern Jam"} <= set(names)
+    # the listing's town only: team names and the office on the event page are not towns of the event
+    jam = next(e for e in res["events"] if e["name"] == "Morgan's Southern Jam")
+    assert jam["city_states"] == ["Apopka, FL"]
+
+
+def test_the_event_name_read_into_a_town_is_dropped():
+    ev = {"name": "South Star Showcase", "start": dt.date(2026, 12, 4), "text": "South Star Showcase Milton, GA",
+          "city_states": ["Milton, GA"]}
+    assert C.fields_from_text(ev)["city_states"] == ["Milton, GA"]
