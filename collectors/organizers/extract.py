@@ -26,7 +26,10 @@ ORDINAL = re.compile(r"(\d)(?:st|nd|rd|th)\b", re.I)
 DASH = re.compile(r"\s*[–—\-&/]\s*|\s+(?:to|thru|through|and)\s+", re.I)   # "to"/"and" only as words: never inside "October"
 # "Nov 7-8, 2026" | "November 7 – November 8, 2026" | "Nov 7, 2026" | "Dec 30, 2026 - Jan 2, 2027" | "November 14-15"
 # separators: "7-8", "7 – 8", "7 to 8", "5th & 6th", "14th / 15th", "26th and 27th"
-DATE_TEXT = re.compile(rf"\b{MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s*\d{{4}})?(?:\s*(?:–|—|-|&|/|\bto\b|\bthru\b|\bthrough\b|\band\b)\s*(?:{MONTH}\s+)?\d{{1,2}}(?:st|nd|rd|th)?)?(?:,?\s*\d{{4}})?", re.I)
+# a day is never glued to letters or more digits: 'September 6s' is Achieve Lax's September Sixes in every page's menu,
+# not September 6 (2026-12-01)
+# a year followed by '-2036' is a range of grad years, not the event's year ('December 5th 2027-2036', True Lacrosse)
+DATE_TEXT = re.compile(rf"\b{MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?(?![a-z\d])(?:,?\s*\d{{4}}(?!\s*[–—\-/]\s*\d))?(?:\s*(?:–|—|-|&|/|\bto\b|\bthru\b|\bthrough\b|\band\b)\s*(?:{MONTH}\s+)?\d{{1,2}}(?:st|nd|rd|th)?(?![a-z\d]))?(?:,?\s*\d{{4}}(?!\s*[–—\-/]\s*\d))?", re.I)
 NUM_DATE = re.compile(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?(?:\s*(?:–|—|-|to)\s*(?:(\d{1,2})/)?(\d{1,2})(?:/(\d{2,4}))?)?\b")
 # a card date printed only in numbers, with its year ('12/4/2026', '05/15/2027 - 5/16/2027'; Top Threat's cards). The year
 # is required so scores, fractions and '1/2 price' never count as dates.

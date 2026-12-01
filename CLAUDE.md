@@ -110,11 +110,19 @@ collectors whose required key is missing.
   event_candidates -> report `--matched-only --send` on `sent.jsonl` (badges; placeholders hidden behind organizer rows; no
   grey/not-on-site/retire records). Junk guards in the crawl: news/recruiting/camp pages, taglines, share links, venue-as-name,
   office-address towns (postal line on every page), conflicting dates on one site, copies and division lines merged.
-  Since 2026-12-01 (Top Threat Tournaments): number-only card dates ('12/4/2026') are read when a page has no month-name
-  dates; a page heading ('Overview') is renamed to the organizer only on a one-event site; label-only names ('divisions and
-  pricing', 'Youth (2034/2035)') are dropped; look-alike names with their own event pages stay two events; event-page towns
-  only when the listing gives none. The badge report hides org- rows named after their organizer (old copy of that day's
-  row, else retired) on sites that list other events that week.
+  Since 2026-12-01 (Top Threat, Fusion, Achieve Lax): number-only card dates ('12/4/2026') are read when a page has no
+  month-name dates; '6s' after a month is never a day ('September 6s'); x.com/apple.com links are skipped only as whole
+  site names (achievelax.com, trilax.com... lost every link before); a page heading ('Overview') becomes the organizer's
+  name only on a one-event site; label-only names ('divisions and pricing', 'Start') are dropped; two cards of one list
+  page with their own event pages stay two events; in a date conflict the site's own list beats a start page it no
+  longer links to, and a date beside the wrong weekday loses; event-page towns only when the listing gives none, never
+  the office town (beside the contact email or phone); a grad-year range ('December 5th 2027-2036') is not the year; age
+  cutoffs ('born after June 1') and time ranges ('10:00am – 3:00pm') are not events or names; an event named exactly like
+  its organizer is kept on a one-event site (Battle in the Ville); pages under a 'Tournaments'/'Events' menu are read as
+  event pages (3+ count as a proper event list); a heading that is only a date (a card's date badge) is not a title. A new event whose name doesn't say tournament/cup/... still goes when it
+  comes from a proper event list (3+ cards on one page, each with its own event page; raw.event_list) and names a town.
+  The badge report hides org- rows named after their organizer (old copy of that day's row, else retired) on sites that
+  list other events that week.
   Full local dry run 2026-10-30: 164 crawled -> 77 pass (56 matched to app rows, 21 new). No artifacts (rows hold contacts).
 
 ## Mac-side setup (outside the repo, private)

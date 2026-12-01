@@ -542,3 +542,100 @@ def test_the_sites_own_list_beats_an_old_page_it_no_longer_links_to():
     # the office in the footer (a town beside the contact email) is not the event's town
     assert res["events"][0]["city_states"] == ["Reading, PA"]
     assert "Philadelphia, PA" in C.office_contexts(C._text(C.BeautifulSoup(home, "lxml")))
+
+
+def test_sites_ending_in_x_dot_com_keep_their_own_links():
+    # 'achievelax.com' ends in 'x.com': all its links were skipped as Twitter links, so its tournaments page was never found
+    home = '<a href="https://www.achievelax.com/tournaments/">Tournaments</a> <a href="https://x.com/achievelax">X</a>'
+    assert [u for u, _ in C.links(home, "https://achievelax.com/")] == ["https://www.achievelax.com/tournaments/"]
+    assert C.discover(home, "https://achievelax.com/")["events"] == ["https://www.achievelax.com/tournaments/"]
+
+
+def test_a_sixes_menu_item_is_not_a_date_and_a_wrong_weekday_loses_a_conflict():
+    # Achieve Lax (2026-12-01): 'September 6s' in every page's menu was read as September 6; its list says
+    # 'Monday, January 19, 2027' (a Tuesday) for All Elite while the event page says January 18, the Monday
+    assert X.find_dates("Tournaments: September 6s | Winter Sixes", dt.date(2026, 12, 1)) == []
+    listed = {"name": "All Elite", "start": dt.date(2027, 1, 19), "text": "All Elite Monday, January 19, 2027 Forekicks Marlboro",
+              "org": "Achieve Lax", "page": "https://achievelax.test/tournaments/"}
+    page = {"name": "All Elite Lacrosse 2027 Tournament", "start": dt.date(2027, 1, 18), "text": "Monday, January 18, 2027",
+            "org": "Achieve Lax", "page": "https://achievelax.test/tournaments/all-elite/"}
+    kept, dropped = C.drop_conflicts([listed, page])
+    assert kept == [page] and dropped == [listed]
+
+
+def test_one_event_shown_on_two_pages_still_merges():
+    # US Box lists 'Midwest Regional' on its event list and 'Midwest Regional Championship' on its how-to-qualify page,
+    # each linking somewhere else: one event, unlike two cards of one list (Top Threat's look-alikes)
+    d = dt.date(2027, 1, 16)
+    a = {"name": "Midwest Regional", "start": d, "end": d, "org": "US Box", "page": "https://usbox.test/events/",
+         "detail": "https://usbox.test/events/midwest-qualifier/", "lists": {"https://usbox.test/events/"}}
+    b = {"name": "Midwest Regional Championship", "start": d, "end": d, "org": "US Box", "page": "https://usbox.test/rules/how-to-qualify/",
+         "detail": "https://usbox.test/rules/midwest/", "lists": {"https://usbox.test/rules/how-to-qualify/"}}
+    assert [e["name"] for e in C.merge_events([a, b])] == ["Midwest Regional Championship"]
+    same_list = [{**a, "lists": {"https://usbox.test/events/"}}, {**b, "lists": {"https://usbox.test/events/"}}]
+    assert len(C.merge_events(same_list)) == 2
+
+
+def test_a_start_date_line_is_not_an_event():
+    # House of Sports' league page: 'Start 12/5/26' became an event called 'Start' and hid the page's own event
+    html = "<html><body><h1>Boys Lacrosse Winter League</h1><p>Dec 5 - Feb 27</p><ul><li>Start 12/5/26</li><li>End 2/27/27</li></ul></body></html>"
+    assert C.event_blocks(html, "https://hos.test/page/show/1-boys-lax-winter-league", dt.date(2026, 12, 1)) == [] or \
+        all(not C.label_only(b["name"]) for b in C.event_blocks(html, "https://hos.test/page/show/1-boys-lax-winter-league", dt.date(2026, 12, 1)))
+    assert C.label_only("Start") and C.label_only("End") and not C.label_only("Ends of the Earth Cup")
+
+
+def test_grad_years_are_not_the_event_year_and_a_footer_office_is_not_the_event_address():
+    # True Lacrosse (2026-12-01): 'December 5th 2027-2036' is Dec 5 this year for grad years 2027-2036; every event page's
+    # footer 'Contact Us 131 Eisenhower Ln N Lombard, IL, USA (630) 519-4680' put Lombard, IL on its Virginia events
+    assert X.find_dates("True MD Boys Laxmas Sixes December 5th 2027-2036 Sparks, MD", dt.date(2026, 12, 1)) == [(dt.date(2026, 12, 5),) * 2]
+    footer = "Contact Us 131 Eisenhower Ln N Lombard, IL, USA (630) 519-4680"
+    offices = C.office_contexts(f"True Lacrosse home {footer}")
+    assert "Lombard, IL" in offices
+    ev = {"name": "True VA Girls Tiny Trues Winter Sessions", "start": dt.date(2026, 12, 6), "text": "Saturdays at Alexandria, VA",
+          "detail_text": f"Click Here to Register for Alexandria {footer}"}
+    C.fields_from_text(ev)
+    C.drop_office_town(ev, offices)
+    assert ev["city_states"] == ["Alexandria, VA"] and not ev.get("address")
+
+
+def test_one_event_sites_times_and_age_cutoffs():
+    # Battle in the Ville (2026-12-01): its one event carries the organizer's name and has no page name to fall back on
+    org = {**ORG, "slug": "battle-in-the-ville", "name": "Battle In The Ville", "website": "https://bitv.test/", "qualifies_vendor": False}
+    home = ("<html><body><div><h2>Battle in the Ville</h2><p>February 25-28, 2027</p>"
+            "<p>High school girls' lacrosse tournament in Collierville, TN</p></div></body></html>")
+    class F:
+        pages = 0
+        def get(self, url): return home if url == "https://bitv.test/" else None
+    res = C.crawl_organizer(org, fetch=F(), today=dt.date(2026, 12, 1))
+    assert [(e["name"], e["start"]) for e in res["events"]] == [("Battle In The Ville", dt.date(2027, 2, 25))]
+    # a time range is not a name (Lacrosse World Series' '10:00am – 3:00pm'), and 'Qualifiers' says tournament
+    assert C.label_only("10:00am – 3:00pm") and C.label_only("9:00 a.m. to Noon") and not C.label_only("Midnight Madness")
+    assert C.NEW_NAME.search("Qualifiers South")
+    # an age cutoff is not an event date (Roots Box's divisions)
+    divs = "<div><h3>Divisions</h3><p>2029/2030 – DOB 2012, 2011, and 2010 born after June 1</p></div>"
+    assert C.event_blocks(divs, "https://roots.test/showdown", dt.date(2026, 12, 1)) == []
+
+
+def test_pages_under_a_tournaments_menu_are_read_and_a_date_badge_is_not_a_title():
+    # Lax OC (Wix): event pages only in the 'Tournaments' drop-down, names without event words ('Tribz CA')
+    home = """<html><body><nav><ul><li><a href="/">Home</a></li><li><p>Tournaments</p><ul>
+    <li><a href="/airstation-shootout">AirStation Shootout</a></li><li><a href="/tribz-ca">Tribz CA</a></li>
+    <li><a href="/the-creators-cup">The Creator's Cup</a></li><li><a href="/spring-clinic">Spring Clinic</a></li></ul></li></ul></nav></body></html>"""
+    assert C.menu_event_pages(home, "https://laxoc.test/") == [
+        "https://laxoc.test/airstation-shootout", "https://laxoc.test/tribz-ca", "https://laxoc.test/the-creators-cup"]
+    pages = {"https://laxoc.test/": home,
+             "https://laxoc.test/tribz-ca": "<html><body><h1>Tribz CA</h1><p>Tribz CA Tournament July 10 - 11, 2027 OC Great Park Irvine, CA</p></body></html>"}
+    class F:
+        pages = 0
+        def get(self, url): return pages.get(url)
+    org = {**ORG, "slug": "lax-oc-events", "name": "Lax OC Events", "website": "https://laxoc.test/", "qualifies_vendor": False}
+    res = C.crawl_organizer(org, fetch=F(), today=dt.date(2026, 12, 1))
+    row = C.to_row(org, next(e for e in res["events"] if e["name"] == "Tribz CA"))
+    assert row["start_date"] == dt.date(2027, 7, 10) and C.good_new_event(row) is None      # a menu of 3 event pages is trusted
+    # Lacrosse Eventures: a date badge heading above each card's title does not split the card
+    card = """<div class="card"><h5><span>June 12th-13th, 2027</span></h5><h2>Florida Summer Challenge Tournament</h2>
+    <ul><li><p>Girls &amp; Boys</p></li><li><p>Divisions: U8-High School</p></li><li><p>Parkland, FL</p></li>
+    <li><p>June 12th-13th, 2027</p></li></ul><a href="/event-1/">Learn More</a></div>"""
+    blocks = C.event_blocks(f"<html><body>{card}{card.replace('Florida Summer Challenge', 'Statement Lacrosse').replace('June 12th-13th, 2027', 'December 12th-13th, 2026').replace('/event-1/', '/event-2/')}</body></html>",
+                            "https://eventures.test/", dt.date(2026, 12, 1))
+    assert sorted(b["name"] for b in blocks) == ["Florida Summer Challenge Tournament", "Statement Lacrosse Tournament"]
