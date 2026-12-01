@@ -2,6 +2,7 @@ name: found-sites-crawl
 
 # One-time crawl of the lacrosse organizer websites found by web search (collectors/organizers/lacrosse_websites.json).
 # Started by hand only (Actions -> found-sites-crawl -> Run workflow); it never runs on a schedule.
+# Since 2026-11-30 the weekly run (weekly.yml, badges job) does the same crawl every Monday; this stays for an extra run by hand.
 # Each shard reads its organizers' sites (name, dates, venue, town, state, boys/girls/coed, ages, vendor contact), checks
 # every event against the app with the weekly badge matcher, and sends only events that match an app row plus new ones
 # that are plainly tournaments (crawl.select_for_send; the rest is listed in the log as "held back"). Then the badges:

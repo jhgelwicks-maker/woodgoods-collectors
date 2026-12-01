@@ -342,6 +342,35 @@ def test_placeholders_we_hid_still_match_on_the_next_run(tmp_path):
     assert rows["Victory Tide"]["status"] == "NEW"                      # hidden by the app for another reason: not used
 
 
+def test_a_prediction_is_hidden_behind_its_tourney_machine_listing(tmp_path):
+    # 'Space Needle Shootout 2025' (predicted from last year) showed next to 'Space Needle Shootout 2026' (the real listing)
+    tm = lambda n, d, key, **k: {"source": "tourneymachine", "sport": "lacrosse", "status": "new", "name": n, "start_date": d,
+                                 "end_date": d, "city": "Bethel", "state": "CT", "city_states": ["Bethel, CT"],
+                                 "dedupe_key": f"tourneymachine:{key}", "id": key, **k}
+    app = [ph("Space Needle Shootout 2025", D(SAT), "Bethel", "CT", "h1"),
+           ph("Amity Jamboree 7th and 8th Grade", D(SAT + 1), "Bethel", "CT", "h2"),
+           ph("Amity Jamboree 5th and 6th Grade", D(SAT), "Bethel", "CT", "h3"),
+           ph("Harvest Cup 2025", D(SAT), "Bethel", "CT", "h4"),
+           tm("Space Needle Shootout 2026", D(SAT), "sn"), tm("Amity Jamboree 5th and 6th Grade", D(SAT), "am56"),
+           tm("Harvest Cup 2026", D(SAT), "hc", city="Tulsa", state="OK", city_states=["Tulsa, OK"])]
+    _run(tmp_path, app, [])
+    recs = {r["app_dedupe_key"]: r for r in json.load(open(tmp_path / "report.checks.json"))}
+    assert recs["recurrence:h1"]["status"] == "superseded" and recs["recurrence:h1"]["replaced_by"] == "tourneymachine:sn"
+    assert recs["tourneymachine:sn"]["replaces"] == ["recurrence:h1"] and recs["tourneymachine:sn"]["history_ids"] == ["h1"]
+    assert recs["recurrence:h3"]["replaced_by"] == "tourneymachine:am56"
+    assert recs["recurrence:h2"]["status"] == "unchecked"             # one listing, one prediction: the 7th/8th one stays
+    assert recs["recurrence:h4"]["status"] == "unchecked"             # same name, another state: not the same event
+    # next week the app holds h1 as a duplicate of the listing: it stays in the check, so the pair is sent unchanged
+    exp = tmp_path / "export"
+    rows = [json.loads(l) for l in open(exp / "event_candidates.jsonl")]
+    for r in rows:
+        if r["dedupe_key"] == "recurrence:h1": r.update(status="duplicate", duplicate_of="sn")
+    _write(exp / "event_candidates.jsonl", rows)
+    _write(exp / "event_confirmations.jsonl", list(recs.values()))
+    kept = [r["dedupe_key"] for r in L.load_app(exp, TODAY)]
+    assert "recurrence:h1" in kept
+
+
 def test_sheet_rows_are_replaced_by_the_organizer_site_in_their_town(tmp_path):
     def pt(n, city, venue, sid):
         return {**org(f"Fall Classic (Boys) – Site {n}", D(SAT), city, "MA", organizer="PrimeTime", venue=venue),
@@ -431,6 +460,29 @@ def test_only_new_changed_or_unapplied_badges_are_resent(tmp_path):
     assert [c["app_dedupe_key"] for c in L.unsent(now, tmp_path)] == ["moved", "stuck", "fresh"]
     (tmp_path / "event_confirmations.jsonl").unlink()
     assert len(L.unsent(now, tmp_path)) == 5                  # no badge export: send everything, as before
+
+
+def test_month_old_badges_are_refreshed_oldest_first(tmp_path):
+    # 2026-11-30: 706 grey badges still said 'last checked Oct 28' because unchanged ones were never resent
+    import datetime as dt
+    held = [{"app_dedupe_key": k, "status": "unchecked", "badge": "w", "checked_at": d, "applied_at": None}
+            for k, d in [("oct28", "2026-10-28T06:00:00Z"), ("oct20", "2026-10-20"), ("nov23", "2026-11-23T06:00:00Z")]]
+    (tmp_path / "event_confirmations.jsonl").write_text("".join(json.dumps(h) + "\n" for h in held))
+    now = [{"app_dedupe_key": k, "status": "unchecked", "badge": "w", "checked_at": "2026-11-30"} for k in ("oct28", "oct20", "nov23")]
+    today = dt.date(2026, 11, 30)
+    assert [c["app_dedupe_key"] for c in L.unsent(now, tmp_path, today=today)] == ["oct20", "oct28"]
+    assert [c["app_dedupe_key"] for c in L.unsent(now, tmp_path, today=today, refresh=1)] == ["oct20"]
+
+
+def test_crawled_rows_are_never_retired_as_gone(tmp_path):
+    # the found-sites crawl reads a few pages per site, so an org- row it didn't see this week is not 'gone'
+    import datetime as dt
+    app = [{"dedupe_key": f"{src}:{n}", "source": src, "name": f"Cup {n}", "start_date": "2027-05-0%d" % n, "status": "new"}
+           for src in ("org-acme", "wg-apex") for n in (1, 2)]
+    (tmp_path / "event_candidates.jsonl").write_text("".join(json.dumps(a) + "\n" for a in app))
+    scr = [{"source": src, "source_event_id": "1", "name": "Cup 1", "start_date": dt.date(2027, 5, 1)} for src in ("org-acme", "wg-apex")]
+    gone = [a["dedupe_key"] for a, r in L.leftover_rows(tmp_path, scr, dt.date(2026, 11, 30)) if r is None]
+    assert gone == ["wg-apex:2"]
 
 
 def test_a_refused_request_never_stops_the_run(monkeypatch):

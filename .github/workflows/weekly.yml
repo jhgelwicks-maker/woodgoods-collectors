@@ -32,32 +32,65 @@ jobs:
         uses: actions/upload-artifact@v4
         with: { name: lacrosse-rows, path: lacrosse_rows.jsonl, retention-days: 3 }
 
-  # Organizer-website badges (Confirmed / Date corrected / New ...): once every source has posted its rows, match this
-  # week's organizer-site events against the app's events and send the badge records, which also hide the placeholders,
-  # sheet rows and old copies the organizer rows replace. Needs the EXPORT_KEY secret (the app's read-only export).
+  # Organizer-website badges (Confirmed / Date corrected / New ...): once every source has posted its rows, crawl the
+  # organizer websites found by web search (collectors/organizers/lacrosse_websites.json, the ones without a scraper of
+  # their own; it was a one-time run until 2026-11-30), send their events that match an app row plus new ones that are
+  # plainly tournaments, then match this week's organizer-site events (the 14 scrapers + the crawl) against the app's
+  # events and send the badge records, which also hide the placeholders, sheet rows and old copies the organizer rows
+  # replace. Needs the EXPORT_KEY secret (the app's read-only export). Nothing is uploaded: the crawl's rows hold contacts.
   badges:
     needs: collect
     if: ${{ always() }}           # still runs when another source failed
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install -r requirements.txt
+      - name: Install (with a headless browser for JavaScript-built organizer pages)
+        run: |
+          pip install -r requirements.txt playwright
+          python -m playwright install --with-deps chromium
       - uses: actions/download-artifact@v4
         id: rows
-        continue-on-error: true   # no rows when the lacrosse step failed: nothing to check this week
+        continue-on-error: true   # no rows when the lacrosse step failed: the crawled sites still get their badges
         with: { name: lacrosse-rows, path: rows }
       - name: Pull the app's events, history, venues and current badges
-        if: ${{ steps.rows.outcome == 'success' }}
         env:
           EXPORT_KEY: ${{ secrets.EXPORT_KEY }}
         # event_confirmations: badges the app already holds unchanged are not sent again (most of them, every week)
         run: python tools/backup_db.py --tables event_candidates event_history venues event_confirmations --out export
-      - name: Match and send badges
-        if: ${{ steps.rows.outcome == 'success' }}
+      - name: Crawl the found organizer websites (nothing sent yet)
+        id: crawl
+        continue-on-error: true   # a failed crawl never stops the scrapers' badges
+        # --stop-after 110: no new site is started after 1h50m, so sending and badges finish inside the 4-hour limit
+        run: >
+          python -m collectors.organizers.crawl --seed-only --all-vendors --max-pages 60 --max-details 40
+          --stop-after 110 --no-match --export-dir export --out crawl
+      - name: Check the crawled events against the app (dry run)
+        id: pre
+        if: ${{ steps.crawl.outcome == 'success' }}
+        continue-on-error: true
+        run: python tools/lacrosse_match_report.py --export-dir export --scraped crawl/events.jsonl --out crawl/pre.csv --matched-only
+      - name: Send crawled events that match the app, and new ones that are plainly tournaments
+        if: ${{ steps.pre.outcome == 'success' }}
+        continue-on-error: true
         env:
           INGEST_URL: ${{ secrets.INGEST_URL }}
           INGEST_KEY: ${{ secrets.INGEST_KEY }}
-        run: python tools/lacrosse_match_report.py --export-dir export --scraped rows/lacrosse_rows.jsonl --out out/lacrosse_match.csv --send
+        run: python -m collectors.organizers.crawl --send-file crawl/events.jsonl --match-csv crawl/pre.csv --out crawl --send
+      - name: Pull the app's events again (now with the crawled rows just sent)
+        if: ${{ steps.pre.outcome == 'success' }}
+        env:
+          EXPORT_KEY: ${{ secrets.EXPORT_KEY }}
+        run: python tools/backup_db.py --tables event_candidates --out export
+      - name: Match and send badges
+        if: ${{ steps.rows.outcome == 'success' || hashFiles('crawl/sent.jsonl') != '' }}
+        env:
+          INGEST_URL: ${{ secrets.INGEST_URL }}
+          INGEST_KEY: ${{ secrets.INGEST_KEY }}
+        # without the 14 scrapers' rows only the crawled events and the app rows they match get badges (no grey ones)
+        run: |
+          mode=""; [ -f rows/lacrosse_rows.jsonl ] || mode="--matched-only"
+          python tools/lacrosse_match_report.py --export-dir export --scraped rows/lacrosse_rows.jsonl crawl/sent.jsonl \
+            --out out/lacrosse_match.csv $mode --send

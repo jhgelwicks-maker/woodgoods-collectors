@@ -100,13 +100,19 @@ def match_name(name):
 
 def load_app(export_dir, today):
     """Upcoming lacrosse rows the app shows, by kind. Rows the app marked duplicate are left out, except those hidden in
-    favour of an organizer row (a placeholder our own badge record replaced): they still hold the match and its history
-    links, and leaving them out would turn every confirmed event back into 'New' on the next run."""
+    favour of an organizer row or a Tourney Machine listing (a placeholder our own badge record replaced): they still hold
+    the match and its history links, and leaving them out would turn every confirmed event back into 'New' on the next
+    run (and drop the hidden prediction from its listing's 'replaces'). The app itself hides none behind a TM row."""
     allr = [json.loads(line) for line in open(export_dir / "event_candidates.jsonl")]
     src = {r.get("id"): str(r.get("source") or "") for r in allr}
+    dkey = {r.get("id"): r.get("dedupe_key") for r in allr}
+    f = export_dir / "event_confirmations.jsonl"
+    our_tm = {(c["app_dedupe_key"], c.get("replaced_by")) for c in map(json.loads, open(f))} if f.exists() else set()
     rows = []
     for r in allr:
-        ours = r.get("status") == "duplicate" and src.get(r.get("duplicate_of"), "").startswith(("wg-", "org-"))
+        by = src.get(r.get("duplicate_of"), "")
+        ours = r.get("status") == "duplicate" and (
+            by.startswith(("wg-", "org-")) or (by == "tourneymachine" and (r.get("dedupe_key"), dkey.get(r.get("duplicate_of"))) in our_tm))
         if not (r.get("sport") or "").lower().startswith("lacrosse") or (r.get("status") == "duplicate" and not ours): continue
         # the organizer-site rows themselves (wg- scrapers, org- crawler) are what is being checked, not something to
         # check them against: since the 2026-10-26 run they are in the app too
@@ -146,9 +152,11 @@ class Venues:
         return v["id"], pt, v["state"].upper()
 
 
-def scraped_rows(path, today):
-    if path:
-        rows = [json.loads(l) for l in open(path)]
+def scraped_rows(paths, today):
+    """Organizer-site rows: the woodgoods_lacrosse scrapers' (wg-) and the found-sites crawl's (org-) from earlier runs'
+    jsonl files, else a fresh scrape of the 14 organizer sites."""
+    if paths:
+        rows = [json.loads(l) for p in paths if p.exists() for l in open(p)]
     else:
         from collectors import woodgoods_lacrosse as wl
         rows, _ = wl.collect()
@@ -538,8 +546,8 @@ def leftover_rows(export_dir, scr, today):
         if not sibs and any(base(r["name"]) == base(a.get("name")) and _date(r["start_date"]) == s0 for r in scr):
             continue                                   # its current row isn't in the app yet: wait for it
         town = [r for r in sibs if _town_key(r.get("city")) and _town_key(r.get("city")) == _town_key(a.get("city"))]
-        if not sibs and a["source"] in partial:
-            continue
+        if not sibs and (a["source"] in partial or a["source"].startswith("org-")):
+            continue                                   # the crawl reads a few pages per site: not seeing an event isn't 'gone'
         out.append((a, (town if len(town) == 1 else sibs or [None])[0]))
     return out
 
@@ -669,7 +677,8 @@ def organizer_details(r):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--export-dir", type=pathlib.Path)
-    ap.add_argument("--scraped", type=pathlib.Path, help="jsonl of woodgoods_lacrosse rows from an earlier run")
+    ap.add_argument("--scraped", type=pathlib.Path, nargs="+", help="jsonl of organizer-site rows from an earlier run: "
+                    "woodgoods_lacrosse (wg-) and/or the found-sites crawl's sent.jsonl (org-); a missing file is skipped")
     ap.add_argument("--out", type=pathlib.Path)
     ap.add_argument("--send-one", metavar="DEDUPE_KEY", help="send the badge record(s) for one app event to the app (a test)")
     ap.add_argument("--send-event", metavar="NAME", help="send every badge record of one organizer event (all its sites and the "
@@ -858,8 +867,9 @@ def main(argv=None):
         lines[line_at[i]].update(last_year_here=last_year_text(x["last_year_venue"]) or x["last_year_venue_status"],
                                  replaces="; ".join(x["replaces"]))
 
-    # sheet events of organizers we scrape that their own site does not list
-    scraped_orgs = {canon_org(r.get("organizer_name")) for r in scr}
+    # sheet events of organizers we scrape that their own site does not list. Only the 14 scrapers (wg-) read an
+    # organizer's whole schedule; the found-sites crawl (org-) reads a few pages per site, so missing there proves nothing
+    scraped_orgs = {canon_org(r.get("organizer_name")) for r in scr if not str(r.get("source")).startswith("org-")}
     used_sheet = {jj for v in matches.values() for jj, _ in v.get("sheet", [])}
     for j, r in enumerate(app):
         if r["_kind"] != "sheet" or j in used_sheet or canon_org(r.get("organizer_name")) not in scraped_orgs: continue
@@ -879,6 +889,15 @@ def main(argv=None):
     old_lines, old_recs = leftover_records(leftover_rows(export, scr, today), now)
     lines += old_lines; checks += old_recs
     for x in old_lines: counts[x["status"]] += 1
+
+    # predictions the organizer has since listed on Tourney Machine: hidden behind that listing
+    have = {c["app_dedupe_key"] for c in checks}
+    twins = tm_twins(app, A, have)
+    twin_recs, twin_extra = twin_records(app, twins, now)
+    checks += twin_recs
+    for p, t in sorted(twins.items(), key=lambda x: str(app[x[0]].get("start_date"))):
+        print(f"  prediction hidden: {app[p]['name']} {app[p].get('start_date')} -> TM {app[t]['name']} {app[t].get('start_date')}")
+    print(f"predictions with a real Tourney Machine listing: {len(twins)} hidden behind it")
 
     # every other upcoming lacrosse row the app shows gets a grey 'not checked' badge, so no row is left without one
     have = {c["app_dedupe_key"] for c in checks}
@@ -903,6 +922,9 @@ def main(argv=None):
         if k in replaced_by: c["replaced_by"] = replaced_by[k]
         if k in by_org_key: c.update(by_org_key[k])
         if k in tm_extra: c.update(tm_extra[k])
+        if k in twin_extra:                            # a Tourney Machine listing that replaces last year's prediction
+            for f, v in twin_extra[k].items():
+                c[f] = list(dict.fromkeys((c.get(f) or []) + v))
     if args.matched_only:
         checks = [c for c in checks if c["status"] not in ("unchecked", "not_on_organizer_site", "superseded") and not c.get("retire")]
     in_app = {json.loads(l).get("dedupe_key") for l in open(export / "event_candidates.jsonl")}
@@ -918,7 +940,7 @@ def main(argv=None):
             batch = [c for c in ready if match_name(c.get("organizer_event_name") or "").lower() == args.send_event.strip().lower()]
         else:
             batch = unsent(ready, export)
-            print(f"sending {len(batch)} new or changed badge records ({len(ready) - len(batch)} already in the app as they are)")
+            print(f"sending {len(batch)} new, changed or over-a-month-old badge records ({len(ready) - len(batch)} already in the app as they are)")
             if not batch: return out
         if not batch:
             sys.exit(f"no badge record for {args.send_one or args.send_event}")
@@ -933,22 +955,78 @@ def main(argv=None):
     return out
 
 
-def unsent(ready, export):
+def unsent(ready, export, today=None, max_age=28, refresh=300):
     """The records the app doesn't hold yet as they are: new, changed (anything but checked_at), or saved but never applied.
     A grey 'not checked' badge has nothing to apply, so an unchanged one is never resent. The app takes ~7 s a record, and
-    resending all ~1,150 every week took over 2 hours. Needs the export's event_confirmations; without it everything goes."""
+    resending all ~1,150 every week took over 2 hours. Needs the export's event_confirmations; without it everything goes.
+    Unchanged records the app last got over max_age days ago are resent too, the oldest `refresh` a week, so the badge's
+    'last checked' date stays within about a month (on 2026-11-30 the app showed 'last checked Oct 28' on 706 grey badges
+    that every weekly run had checked)."""
     f = export / "event_confirmations.jsonl"
     if not f.exists():
         return ready
     have = {c["app_dedupe_key"]: c for c in map(json.loads, open(f))}
     norm = lambda v: json.dumps(v, default=str, sort_keys=True)
-    out = []
+    cutoff = (today or dt.date.today()) - dt.timedelta(days=max_age)
+    out, stale = [], []
     for c in ready:
         h = have.get(c["app_dedupe_key"])
         if (h is None or any(norm(v) != norm(h.get(k)) for k, v in c.items() if k != "checked_at")
                 or (not h.get("applied_at") and c["status"] != "unchecked")):
             out.append(c)
+        elif (last := _date(str(h.get("checked_at") or "")[:10])) and last < cutoff:
+            stale.append((last, c))
+    return out + [c for _, c in sorted(stale, key=lambda x: x[0])[:refresh]]
+
+
+def tm_twins(app, A, have):
+    """{placeholder index: Tourney Machine row index} for predictions whose event the organizer has since listed on
+    Tourney Machine ('Space Needle Shootout 2025', predicted from last year, next to 'Space Needle Shootout 2026', the real
+    listing). Same rules as an organizer-site match, stricter: the names agree, the place agrees (same facility, within
+    2 km, same venue name or same town) and the dates are within a week (at the app's date or, for a placeholder rolled a
+    week late, last year + 364 days). Placeholders an organizer site already matched are left to that match."""
+    tms = [t for t, a in enumerate(app) if a["_kind"] == "tm" and A[t].start]
+    cand = []
+    for p, a in enumerate(app):
+        if a["_kind"] != "placeholder" or a["dedupe_key"] in have or not A[p].start: continue
+        ac = _town_key(_city_state(a)[0])
+        for t in tms:
+            same_town = bool(ac) and ac == _town_key(_city_state(app[t])[0]) and A[p].state == A[t].state
+            same_v = A[p].state == A[t].state and bool(same_venue(a.get("venue_name"), app[t].get("venue_name")))
+            for ev in [A[p]] + ([replace(A[p], start=a["_alt_start"])] if a.get("_alt_start") else []):
+                if abs((ev.start - A[t].start).days) > 7: continue
+                res = score_pair(ev, A[t], same_town, same_v)
+                if res["decision"] == "confirmed" and "name" in res["anchors"] and set(res["anchors"]) & {"venue", "town"}:
+                    a_, b_ = core_tokens(a["name"]), core_tokens(app[t]["name"])
+                    cand.append((res["score"], len(a_ & b_) / max(1, len(a_ | b_)), p, t))
+    # one to one, best first: 'Amity ... 7th and 8th Jamboree' never takes the 5th and 6th one's listing
+    out, used = {}, set()
+    for *_, p, t in sorted(cand, reverse=True):
+        if p in out or t in used: continue
+        out[p] = t; used.add(t)
     return out
+
+
+def twin_records(app, twins, now):
+    """Badge records hiding each prediction behind its Tourney Machine listing (replaced_by, like an old copy), and for
+    the listing, the predictions it replaces and last year's record they came from."""
+    recs, extra = [], defaultdict(lambda: {"replaces": [], "history_ids": []})
+    for p, t in twins.items():
+        a, tm = app[p], app[t]
+        means = (f"The app's guess from last year's event; the organizer has since listed this year's event on Tourney "
+                 f"Machine ({tm.get('name')}, {tm.get('start_date')}). Hidden in favour of that listing.")
+        recs.append({"app_dedupe_key": a["dedupe_key"], "status": "superseded",
+                     "badge": "⚪ Predicted copy · replaced by the Tourney Machine listing", "badge_description": means,
+                     "details": means, "tags": [], "checked_at": now, "organizer": tm.get("organizer_name"),
+                     "organizer_event_name": tm.get("name"), "organizer_start": tm.get("start_date"),
+                     "organizer_end": tm.get("end_date") or tm.get("start_date"), "organizer_url": tm.get("listing_url"),
+                     "app_start": a.get("start_date"), "replaced_by": tm["dedupe_key"],
+                     "guessed_from": str(a["_last_year"]) if a.get("_last_year") else None})
+        x = extra[tm["dedupe_key"]]
+        x["replaces"].append(a["dedupe_key"])
+        hid = (a.get("raw") or {}).get("history_id")
+        if hid and hid not in x["history_ids"]: x["history_ids"].append(hid)
+    return recs, dict(extra)
 
 
 def unchecked_records(app, have, scraped_orgs, now):
