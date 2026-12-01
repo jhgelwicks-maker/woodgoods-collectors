@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: "0 6 * * 1"   # Mondays 06:00 UTC (Sunday 2am ET)
   workflow_dispatch:
+    inputs:
+      lacrosse_only:
+        description: "Quick run: only the lacrosse organizer sites + badges (~1.5 h; skips Tourney Machine, Fairs and Festivals, Eventeny, MA Youth Soccer)"
+        type: boolean
+        default: false
 jobs:
   collect:
     runs-on: ubuntu-latest
@@ -10,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false            # one source failing never cancels the others
       matrix:
-        source: [tourneymachine, fairsandfestivals, eventeny, mayouthsoccer, woodgoods_lacrosse]
+        source: ${{ fromJson(inputs.lacrosse_only && '["woodgoods_lacrosse"]' || '["tourneymachine", "eventeny", "mayouthsoccer", "woodgoods_lacrosse"]') }}
     name: ${{ matrix.source }}
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +36,28 @@ jobs:
         if: ${{ matrix.source == 'woodgoods_lacrosse' && always() && hashFiles('lacrosse_rows.jsonl') != '' }}
         uses: actions/upload-artifact@v4
         with: { name: lacrosse-rows, path: lacrosse_rows.jsonl, retention-days: 3 }
+
+  # Fairs and Festivals (no lacrosse; ~3h45m, the slowest source) runs beside the others but the badges don't wait for it.
+  # Pause it without editing this file: GitHub -> Settings -> Secrets and variables -> Actions -> Variables ->
+  # New repository variable PAUSE_FESTIVALS = true (delete it, or set false, to turn it back on).
+  festivals:
+    if: ${{ !inputs.lacrosse_only && vars.PAUSE_FESTIVALS != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    name: fairsandfestivals
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt
+      - name: Run fairsandfestivals
+        env:
+          INGEST_URL: ${{ secrets.INGEST_URL }}
+          INGEST_KEY: ${{ secrets.INGEST_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FF_COOKIE: ${{ secrets.FF_COOKIE }}
+          ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
+        run: python run.py fairsandfestivals
 
   # Organizer-website badges (Confirmed / Date corrected / New ...): once every source has posted its rows, crawl the
   # organizer websites found by web search (collectors/organizers/lacrosse_websites.json, the ones without a scraper of
