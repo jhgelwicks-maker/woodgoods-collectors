@@ -975,8 +975,9 @@ def unsent(ready, export, today=None, max_age=28, refresh=300):
                 or (not h.get("applied_at") and c["status"] != "unchecked")):
             out.append(c)
         elif (last := _date(str(h.get("checked_at") or "")[:10])) and last < cutoff:
-            stale.append((last, c))
-    return out + [c for _, c in sorted(stale, key=lambda x: x[0])[:refresh]]
+            stale.append((last, str(c.get("app_start") or c.get("organizer_start") or ""), c))
+    # oldest first; among equally old ones the soonest event first
+    return out + [c for *_, c in sorted(stale, key=lambda x: x[:2])[:refresh]]
 
 
 def tm_twins(app, A, have):
