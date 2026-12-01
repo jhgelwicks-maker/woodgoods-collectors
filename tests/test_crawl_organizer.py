@@ -497,3 +497,48 @@ def test_the_event_name_read_into_a_town_is_dropped():
     ev = {"name": "South Star Showcase", "start": dt.date(2026, 12, 4), "text": "South Star Showcase Milton, GA",
           "city_states": ["Milton, GA"]}
     assert C.fields_from_text(ev)["city_states"] == ["Milton, GA"]
+
+
+def test_a_proper_event_list_is_trusted_for_new_events():
+    # Top Threat's names rarely say 'tournament' ('Merry Laxmas North Pole'); each card has its own event page, so they go
+    org = {**ORG, "slug": "top-threat-tournaments", "name": "Top Threat Tournaments", "website": "https://www.tt.test/",
+           "qualifies_vendor": False}
+    res = C.crawl_organizer(org, fetch=TTFetch(), today=dt.date(2026, 12, 1), max_details=40)
+    rows = {r["name"]: r for r in (C.to_row(org, e) for e in res["events"])}
+    assert rows["Merry Laxmas North Pole"]["raw"]["event_list"] is True
+    assert C.good_new_event(rows["Merry Laxmas North Pole"]) is None and C.good_new_event(rows["Taste of the Midwest"]) is None
+    # a club calendar: dated items without a page of their own (or under 3 of them) are not a proper event list
+    cal = ("<html><body>" + "".join(f"<div><h3>{n}</h3><p>{d}, 2027</p><p>Towson, MD</p><a href='/register/'>Register</a></div>"
+           for n, d in (("Spring Kickoff", "March 6"), ("Team Pictures", "March 13"), ("Parent Night", "March 20"))) + "</body></html>")
+    blocks = C.event_blocks(cal, "https://club.test/calendar/", dt.date(2026, 12, 1))
+    C.mark_event_list(blocks, "https://club.test/calendar/", "https://club.test/")
+    assert len(blocks) == 3 and not any(b.get("event_list") for b in blocks)
+    two = [{"start": dt.date(2027, 3, 6), "detail": f"https://club.test/events/{n}/"} for n in ("a", "b")]
+    C.mark_event_list(two, "https://club.test/events/", "https://club.test/")
+    assert not any(b.get("event_list") for b in two)
+    # trusted names still pass the other checks: a league or a camp is held, and an event needs a town
+    pole = rows["Merry Laxmas North Pole"]
+    assert C.good_new_event({**pole, "name": "Winter League"}) and C.good_new_event({**pole, "city_states": []})
+
+
+def test_the_sites_own_list_beats_an_old_page_it_no_longer_links_to():
+    # Fusion (2026-12-01): its list says Founders Cup Jan 30 - Feb 1; an old, unlinked page found by web search says Jan 9
+    home = """<html><body><a href="/event-list">Events</a><div class="card"><h3>Founders Cup- Box Lacrosse</h3>
+    <p>Jan 30, 2027 - Feb 01, 2027</p><a href="/event-details-1/founders-cup-box-lacrosse">RSVP</a></div>
+    <footer>FUSION EVENTS CONTACT Philadelphia, PA info@fusion.test</footer></body></html>"""
+    pages = {"https://www.fusion.test/": home,
+             "https://www.fusion.test/event-details-1/founders-cup": "<html><body><h1>Founders Cup</h1><p>Jan 09, 2027</p>"
+             "<p>Box lacrosse tournament. XL Sports World, Hatfield, PA</p></body></html>",
+             "https://www.fusion.test/event-details-1/founders-cup-box-lacrosse": "<html><body><h1>Founders Cup- Box Lacrosse</h1>"
+             "<p>Jan 30, 2027</p><p>Box lacrosse tournament</p><p>Body Zone Sports and Wellness Complex, 3103 Paper Mill Rd, "
+             "Reading, PA 19610</p><footer>CONTACT Philadelphia, PA info@fusion.test</footer></body></html>"}
+    class F:
+        pages = 0
+        def get(self, url): return pages.get(url)
+    org = {**ORG, "slug": "fusion-events", "name": "Fusion Events", "website": "https://www.fusion.test/", "qualifies_vendor": False,
+           "start_pages": ["https://www.fusion.test/event-details-1/founders-cup"]}
+    res = C.crawl_organizer(org, fetch=F(), today=dt.date(2026, 12, 1))
+    assert [(e["name"], e["start"]) for e in res["events"]] == [("Founders Cup- Box Lacrosse", dt.date(2027, 1, 30))]
+    # the office in the footer (a town beside the contact email) is not the event's town
+    assert res["events"][0]["city_states"] == ["Reading, PA"]
+    assert "Philadelphia, PA" in C.office_contexts(C._text(C.BeautifulSoup(home, "lxml")))

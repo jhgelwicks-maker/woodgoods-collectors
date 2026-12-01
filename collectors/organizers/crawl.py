@@ -206,8 +206,9 @@ def merge_events(events, page_name=None):
         twin = next((m for m in merged if same_event(m, ev)), None)
         if twin is None:
             merged.append(ev); continue
-        for k in ("detail", "venue_name", "address", "city", "state", "lat", "long", "detail_text"):
+        for k in ("detail", "venue_name", "address", "city", "state", "lat", "long", "detail_text", "event_list"):
             if ev.get(k) and not twin.get(k): twin[k] = ev[k]
+        twin["unlinked"] = bool(twin.get("unlinked") and ev.get("unlinked"))
         twin["text"] = f"{twin.get('text') or ''} {ev.get('text') or ''}"[:3000]
     return sorted(merged, key=lambda e: e["start"])
 
@@ -224,11 +225,19 @@ def drop_conflicts(events):
             org = _org_words(a.get("org", ""))
             wa, wb = _words(a["name"]) - org, _words(b["name"]) - org
             if min(len(wa), len(wb)) >= 2 and (wa <= wb or wb <= wa) and not re.search(r"\d", " ".join(wa ^ wb)):
-                bad |= {id(a), id(b)}
+                # an old page the site no longer links to loses to the site's own list; else neither date can be trusted
+                if bool(a.get("unlinked")) != bool(b.get("unlinked")): bad.add(id(a) if a.get("unlinked") else id(b))
+                else: bad |= {id(a), id(b)}
     return [e for e in events if id(e) not in bad], [e for e in events if id(e) in bad]
 
 
 POSTAL = re.compile(r"\b\d{5}(?:-\d{4})?\b|\bP\.?\s?O\.?\s+Box\b|\bSuite\b", re.I)
+
+
+def _office_line(text, start, end):
+    """A town printed as part of a postal line (ZIP, PO Box, suite) or right next to the contact email: the office
+    ('CONTACT Philadelphia, PA info@playfusionlax.com' in Fusion's footer, 2026-12-01)."""
+    return bool(POSTAL.search(text[max(0, start - 60): end + 20]) or X.EMAIL.search(text[end: end + 45]))
 
 
 def office_contexts(home_text):
@@ -238,8 +247,8 @@ def office_contexts(home_text):
     for c in X.find_city_states(home_text):
         town = c.split(",")[0]
         for m in re.finditer(re.escape(town), home_text):
-            ctx = home_text[max(0, m.start() - 60): m.end() + 20]
-            if POSTAL.search(ctx): out.setdefault(c, []).append(ctx)
+            if _office_line(home_text, m.start(), m.end()):
+                out.setdefault(c, []).append(home_text[max(0, m.start() - 60): m.end() + 45])
     return out
 
 
@@ -251,7 +260,7 @@ def drop_office_town(ev, offices):
         if c not in ev.get("city_states", []): continue
         town = c.split(",")[0]
         # the event names the town itself somewhere other than a postal line
-        own = any(not POSTAL.search(block[max(0, m.start() - 40): m.end() + 20]) for m in re.finditer(re.escape(town), block))
+        own = any(not _office_line(block, m.start(), m.end()) for m in re.finditer(re.escape(town), block))
         if not own and town not in (ev.get("address") or ""):
             ev["city_states"] = [x for x in ev["city_states"] if x != c]
 
@@ -591,6 +600,9 @@ def fields_from_text(ev):
     cs = list(dict.fromkeys((ev.get("city_states") or []) + cs))
     # the event's name read into its town ('South Star Showcase Milton, GA' beside 'Milton, GA', from a page that prints
     # the name and the town on two lines): keep the plain town. Two towns would also mark the event a split venue
+    # 'Hillsborough Township, NJ' beside 'Hillsborough, NJ' is one town too
+    plain = lambda c: re.sub(r"(?i)\s+(?:township|twp\.?)(?=, [A-Z]{2}$)", "", c)
+    cs = list(dict.fromkeys(plain(c) for c in cs))
     ev["city_states"] = [c for c in cs if not any(o != c and c.endswith(" " + o) for o in cs)][:4]
     label = None
     for t in (block, detail):
@@ -633,6 +645,22 @@ def ai_events(text, page_url, org_name, client, model):
     return out
 
 
+def _page_key(u):
+    return (u or "").split("?")[0].split("#")[0].rstrip("/").replace("://www.", "://").lower()
+
+
+def mark_event_list(blocks, page, home):
+    """A proper event list: one listing page with 3+ dated events, each linking to its own, different event page on the
+    organizer's site (Top Threat's 22 cards -> /event/<name>/). Its names are trusted when new events are sent, even
+    without a word like 'tournament' ('Merry Laxmas North Pole', 'The Final Run'); a club calendar of practices and
+    clinics rarely has a page per item. Sets ev['event_list'] on those blocks."""
+    key = lambda u: u.split("?")[0].split("#")[0].rstrip("/").replace("://www.", "://")
+    own = [b for b in blocks if b.get("start") and b.get("detail") and not PLATFORM.search(b["detail"])
+           and site_of(b["detail"]) == site_of(home) and key(b["detail"]) != key(page)]
+    if len({key(b["detail"]) for b in own}) >= 3 and len({key(b["detail"]) for b in own}) == len(own):
+        for b in own: b["event_list"] = True
+
+
 def crawl_organizer(org, fetch=None, today=None, ai_client=None, ai_model="claude-opus-5-5", max_details=25):
     """-> {'organizer': record, 'events': [event dicts], 'pages': n, 'notes': [...]}"""
     today = today or dt.date.today()
@@ -653,6 +681,7 @@ def crawl_organizer(org, fetch=None, today=None, ai_client=None, ai_model="claud
     can_render = getattr(fetch, "render", False)
     pages = list(dict.fromkeys((org.get("start_pages") or []) + [home] + found["events"][:6]))
     followed = set()
+    links_on = {}                                   # page -> the site pages it links to (for unlinked start pages)
     for page in pages:
         html = home_html if page == home else fetch.get(page)
         if not html: continue
@@ -668,6 +697,8 @@ def crawl_organizer(org, fetch=None, today=None, ai_client=None, ai_model="claud
         if not blocks and page != home:
             one = single_event(html, page, today)
             if one: blocks = [one]
+        mark_event_list(blocks, page, home)
+        links_on[page] = {_page_key(u) for u, _ in links(html, page)}
         raw += blocks
         # event pages to read on their own: every event's page when the listing shows only past dates (a stale listing,
         # NLF's still shows last season), and pages one level below a listing that no block already points to
@@ -683,6 +714,12 @@ def crawl_organizer(org, fetch=None, today=None, ai_client=None, ai_model="claud
             followed.add(u)
             one = single_event(fetch.get(u) or "", u, today)
             if one: raw.append(one)
+    # a start page (found by web search) that none of the site's other pages links to is an old page the site left up:
+    # Fusion's unlinked 'Founders Cup' page says Jan 9 while its event list says Jan 30 (2026-12-01)
+    for ev in raw:
+        p = ev.get("page")
+        if p in (org.get("start_pages") or []) and not any(_page_key(p) in ls for q, ls in links_on.items() if q != p):
+            ev["unlinked"] = True
     seen = {}                                       # (name, start) -> event; the same event on the homepage and a listing page merges
     for ev in raw:
         if not ev.get("start") or JUNK_NAME.search(ev.get("name") or "") or OTHER_SPORT.search(ev.get("name") or ""): continue
@@ -692,8 +729,9 @@ def crawl_organizer(org, fetch=None, today=None, ai_client=None, ai_model="claud
         if key in seen:
             keep = seen[key]
             if (ev.get("end") or ev["start"]) > (keep.get("end") or keep["start"]): keep["end"] = ev["end"]   # "Nov 14 / 15" beats "Nov 14"
-            for k in ("detail", "venue_name", "address", "city", "state", "lat", "long"):
+            for k in ("detail", "venue_name", "address", "city", "state", "lat", "long", "event_list"):
                 if ev.get(k) and not keep.get(k): keep[k] = ev[k]
+            keep["unlinked"] = bool(keep.get("unlinked") and ev.get("unlinked"))
             if len(ev.get("text") or "") > len(keep.get("text") or ""): keep["text"] = ev["text"]
             continue
         seen[key] = ev; events.append(ev)
@@ -707,13 +745,20 @@ def crawl_organizer(org, fetch=None, today=None, ai_client=None, ai_model="claud
                 html = fetch.rendered(detail) or html
             if html:
                 one = single_event(html, detail, today)
-                ev["detail_text"] = one["text"] if one else _text(BeautifulSoup(html, "lxml"))
+                # the page's own text: schema.org data may carry only a description (Fusion's event pages keep the venue
+                # and town in their 'Time & Location' line)
+                ev["detail_text"] = one["text"] if one and one.get("how") != "schema.org" else _text(BeautifulSoup(html, "lxml"))
                 for k in ("venue_name", "address", "city", "state", "lat", "long"):
                     if one and one.get(k) and not ev.get(k): ev[k] = one[k]
                 if ev.get("needs_name"):
                     title = page_title(html)
                     if title: ev["name"] = title
                 ev["page"] = detail
+        elif detail and detail == ev["page"] and not ev.get("detail_text") and site_of(detail) == site_of(home):
+            # the block was read from the event's own page: the rest of that page (already fetched) holds its
+            # 'Time & Location' line (Fusion's 'Sofive Soccer Centers Hatfield (XL Sport, 2278 N Penn Rd, Hatfield, PA')
+            html = fetch.get(detail)
+            if html: ev["detail_text"] = _text(BeautifulSoup(html, "lxml"))
     # names: the site name dropped from page titles, the organizer's own name replaced by the event page's, a venue
     # taken for a name dropped ('Coppermine Du Burns Arena' was the venue line of the Christmas Classic card)
     for ev in events:
@@ -829,7 +874,8 @@ def to_row(org, ev, rec=None):
             "vendor_contact_email": vendor and vendor["email"], "vendor_contact_name": vendor and vendor["name"],
             "has_field_map": False,           # the app rejects new rows with has_field_map empty (2026-10-26)
             "raw": {"gender": GENDER.get(ev.get("gender"), ev.get("gender")), "start_time": ev.get("start_time"), "end_time": ev.get("end_time"),
-                    "extracted_by": ev.get("how"), "organizer_website": org.get("website"), "address": ev.get("address"),
+                    "extracted_by": ev.get("how"), "event_list": bool(ev.get("event_list")) or None,
+                    "organizer_website": org.get("website"), "address": ev.get("address"),
                     "vendor_page": (rec or {}).get("vendor_page"), "contacts": contacts or None}}
 
 
@@ -851,7 +897,9 @@ def good_new_event(r):
     try: days = (dt.date.fromisoformat(str(r["end_date"])[:10]) - dt.date.fromisoformat(str(r["start_date"])[:10])).days
     except ValueError: days = 0
     if days > 3: return "longer than a weekend (a league or program)"
-    if not NEW_NAME.search(name): return "name doesn't say tournament/classic/cup/showcase..."
+    # the name says tournament/cup/..., or the event comes from a proper event list (its own event page among 3+) and names a town
+    listed = bool((r.get("raw") or {}).get("event_list")) and bool(r.get("city_states"))
+    if not NEW_NAME.search(name) and not listed: return "name doesn't say tournament/classic/cup/showcase..."
     if PROGRAM.search(name): return "a program, league or page label"
     if re.search(r"[|:·]", name) or len(name.split()) > 8: return "a sentence or list, not a name"
     if len(name.split()) < 2: return "no name, only a kind of event"         # 'Tourney'
