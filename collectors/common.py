@@ -427,19 +427,26 @@ class Supabase:
     def _send_rows(self, source, batch):
         """Post one batch; a reply that doesn't confirm the rows saved is retried in halves, then counted as lost.
         (Until 2026-10-22 a missing 'upserted' count was read as 'all saved', and big batches were silently lost.)"""
+        slow = False
         try:
             res = self._post({"source": source, "rows": batch})
             saved = res.get("upserted") if isinstance(res, dict) else None
         except Exception as e:
             log.warning("ingest %s: batch of %d failed: %s", source, len(batch), e); saved, res = None, {}
+            slow = bool(re.search(r"timeout|timed out", str(e), re.I))
         if saved is None:
-            if len(batch) > 5:
+            # a refused row ('null value in column "registration_snapshots"', 2026-11-30) fails its whole batch: split down
+            # to single rows so only that row is lost; when the app is just slow (timeouts) stop at 5, every retry costs minutes
+            if len(batch) > (5 if slow else 1):
                 mid = len(batch) // 2
                 return self._send_rows(source, batch[:mid]) + self._send_rows(source, batch[mid:])
             log.error("ingest %s: %d rows NOT saved (no confirmation from the app)", source, len(batch)); return 0
         lost = {k: res[k] for k in ("skipped", "rejected", "failed_batches") if res.get(k)}
         if lost or saved < len(batch):
             log.warning("ingest %s: sent %d, saved %d, %s %s", source, len(batch), saved, lost, (res.get("errors") or [])[:3])
+        # since 2026-12-01 the app lists each refused row with its dedupe_key and reason (other rows of the batch still save)
+        for r in (res.get("refused") or [])[:20]:
+            log.warning("ingest %s: refused %s", source, r)
         return saved
 
     def upsert_candidates(self, rows, chunk=50):

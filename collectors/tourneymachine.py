@@ -100,11 +100,22 @@ def collect():
         s, _ = common.parse_date_range(r["date"])
         if s is None or s < today - datetime.timedelta(days=3): return False
         if s <= today + datetime.timedelta(days=DETAIL_WINDOW_DAYS): return True
+        # lacrosse (~90 events, the only sport with sales): every event page every week, however far out. Without it a
+        # new far-out event went without has_field_map, which the app refuses for new rows, and never reached the app
+        # (Duel in the Desert, Wisconsin State Youth, Woodbury Black and Blue; found 2026-12-01)
+        if str(r.get("icon") or "").lower().startswith("lacrosse"): return True
         return int(tid[-6:], 16) % ROLL_WEEKS == week % ROLL_WEEKS      # stable slice of the far-out events
     detail_ids = [tid for tid, r in seen.items() if wanted(tid, r)]
     log.info("tourneymachine: %d events in index, fetching detail for %d (%d-day window + 1/%d of the rest)",
              len(seen), len(detail_ids), DETAIL_WINDOW_DAYS, ROLL_WEEKS)
     tc = team_counts(detail_ids)
+    # a lacrosse page that failed to load (Tourney Machine throttles) gets one slow retry: without it the row goes
+    # without has_field_map and the app refuses it when new
+    again = [tid for tid in detail_ids if not tc.get(tid) and str(seen[tid].get("icon") or "").lower().startswith("lacrosse")]
+    if again:
+        time.sleep(30)
+        tc.update({k: v for k, v in team_counts(again, workers=1).items() if v})
+        log.info("tourneymachine: retried %d lacrosse event pages, %d loaded", len(again), sum(1 for t in again if tc.get(t)))
     rows, errors = [], 0
     for tid, r in seen.items():
         s, e = common.parse_date_range(r["date"])

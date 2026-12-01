@@ -547,7 +547,8 @@ def test_rows_no_organizer_site_confirms_get_a_grey_badge(tmp_path):
     assert recs["recurrence:h9"]["badge"] == "⚪ Predicted from last year · not checked" and recs["recurrence:h9"]["status"] == "unchecked"
     assert "last year's Tourney Machine event" in recs["recurrence:h9"]["badge_description"]
     assert recs["recurrence:h8"]["badge"] == "⚪ Predicted from last year · not on organizer site yet"
-    assert recs["tourneymachine:h7"]["badge"] == "⚪ Tourney Machine listing · not checked"
+    # a Tourney Machine listing is the organizer's own posting: green, not 'not checked' (Space Needle Shootout, 2026-12-01)
+    assert recs["tourneymachine:h7"]["badge"] == "🟢 Listed by the organizer · Tourney Machine" and recs["tourneymachine:h7"]["status"] == "confirmed"
 
 
 def test_a_crawled_row_named_after_its_organizer_is_hidden(tmp_path):

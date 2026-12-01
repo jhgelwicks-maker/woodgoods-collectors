@@ -924,7 +924,8 @@ def main(argv=None):
     have = {c["app_dedupe_key"] for c in checks}
     unchecked = unchecked_records(app, have, scraped_orgs, now)
     checks += unchecked
-    print(f"not checked against an organizer site: {len(unchecked)} app rows get a grey badge")
+    print(f"Tourney Machine listings no organizer website lists: {sum(c['status'] == 'confirmed' for c in unchecked)} get a green "
+          f"'listed by the organizer' badge; not checked: {sum(c['status'] == 'unchecked' for c in unchecked)} app rows get a grey badge")
 
     order = ["CONFIRMED", "DATE CONFIRMED", "PLACE DIFFERS", "DATE MOVED", "DATE CONFLICT", "REVIEW", "NOT ON ORGANIZER SITE",
              "NEW SITE", "NEW", "OLD COPY", "GONE FROM ORGANIZER SITE"]
@@ -1069,6 +1070,19 @@ def unchecked_records(app, have, scraped_orgs, now):
                 "tm": "Listed on Tourney Machine by its organizer.", "sheet": "Entered by hand in App data(manual-lacrosse-sheet)."}.get(kind, "")
         why = (f"The organizer's website ({a.get('organizer_name') or org}) doesn't list it yet, so its date and place aren't confirmed."
                if ours else "No organizer website we check lists this event, so nothing confirms its date or place.")
+        if kind == "tm":
+            # a Tourney Machine listing is the organizer's own posting, with live registrations: the event, its date and
+            # its place come from the organizer, so it is green even when no organizer website we read lists it
+            # (Space Needle Shootout 2026, 95 teams registered; grey 'not checked' until 2026-12-01)
+            teams = a.get("team_count")
+            means = ("Listed on Tourney Machine by its organizer" + (f", {teams} teams registered" if teams else "")
+                     + ": the date and place are the organizer's own.")
+            out.append({"app_dedupe_key": a["dedupe_key"], "status": "confirmed", "badge": "🟢 Listed by the organizer · Tourney Machine",
+                        "badge_description": means, "details": means, "tags": [], "checked_at": now,
+                        "organizer": a.get("organizer_name"), "organizer_event_name": a.get("name"), "organizer_start": a.get("start_date"),
+                        "organizer_end": a.get("end_date"), "organizer_url": a.get("listing_url"), "app_start": a.get("start_date"),
+                        "organizer_scraped": ours})
+            continue
         out.append({"app_dedupe_key": a["dedupe_key"], "status": "unchecked", "badge": f"⚪ {lead} · {tail}",
                     "badge_description": f"{what} {why}".strip(), "details": why, "tags": [], "checked_at": now,
                     "organizer": a.get("organizer_name"), "app_start": a.get("start_date"),
