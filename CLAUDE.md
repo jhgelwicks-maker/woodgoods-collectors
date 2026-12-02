@@ -98,7 +98,9 @@ collectors whose required key is missing.
   and town), retired when their own page is a 404 while the site loads, else after 14 days unseen get '⚫ Not found on
   the organizer's website lately · last seen <date>' (sites the crawl didn't reach are left alone). A 'Possible match' settled by hand in the
   app ('Same event' / 'Different event' buttons; event_confirmations.user_decision + user_decided_start/end) is never resent
-  for either row of the pair, unless the organizer's dates later differ from the decided ones (then the app shows a conflict).
+  for either row of the pair, unless the organizer's dates later differ from the decided ones (then the app shows a conflict). A Tourney Machine
+  listing matched later (takes_over) still goes. event_match: an event named after the other side's organizer counts as the
+  same organizer ('Legends Winter Classic' listed under the 'US Lax Events' account; only change on the 2026-12-02 data).
   A prediction (placeholder) whose event the organizer has since listed on Tourney Machine (names agree, same
   facility/town, within a week, one to one) is hidden behind that listing (`superseded` + `replaced_by`; the listing's
   record carries `replaces` + last year's `history_ids`). 24 hidden on 2026-11-30 (Space Needle Shootout 2025 etc.). A scrape

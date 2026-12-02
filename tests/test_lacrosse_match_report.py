@@ -614,7 +614,8 @@ def test_badges_a_person_settled_in_the_app_are_not_resent(tmp_path):
     # 'Same event' on Legends Winter Classic turns it green in the app; Monday's run must not send 'Possible match' again
     held = [{"app_dedupe_key": "recurrence:wc", "status": "confirmed", "badge": "🟢", "user_decision": "same",
              "user_decided_start": "2026-12-05", "user_decided_end": "2026-12-06", "applied_at": "t"},
-            {"app_dedupe_key": "wg-legends:wc", "status": "review", "badge": "🟡", "applied_at": "t"},
+            {"app_dedupe_key": "wg-legends:wc", "status": "review", "badge": "🟡", "applied_at": "t",
+             "matched_dedupe_key": "recurrence:wc"},
             {"app_dedupe_key": "wg-legends:cup", "status": "review", "badge": "🟡", "user_decision": "different",
              "user_decided_start": "2026-12-12", "user_decided_end": "2026-12-13", "applied_at": "t"}]
     (tmp_path / "event_confirmations.jsonl").write_text("".join(json.dumps(h) + "\n" for h in held))
@@ -622,5 +623,19 @@ def test_badges_a_person_settled_in_the_app_are_not_resent(tmp_path):
                                 "organizer_start": s, "organizer_end": e, **x}
     now = [rec("recurrence:wc", "2026-12-05", "2026-12-06", organizer_dedupe_key="wg-legends:wc"),
            rec("wg-legends:wc", "2026-12-05", "2026-12-06", matched_dedupe_key="recurrence:wc"),   # the other row of the pair
-           rec("wg-legends:cup", "2026-12-19", "2026-12-20")]                                       # the organizer moved it
-    assert [c["app_dedupe_key"] for c in L.unsent(now, tmp_path)] == ["wg-legends:cup"]
+           rec("wg-legends:cup", "2026-12-19", "2026-12-20"),                                       # the organizer moved it
+           {**rec("tourneymachine:wc", "2026-12-05", "2026-12-06", organizer_dedupe_key="wg-legends:wc"),  # this year's TM
+            "status": "confirmed", "takes_over": "wg-legends:wc"}]                                  # listing, found later
+    assert [c["app_dedupe_key"] for c in L.unsent(now, tmp_path)] == ["wg-legends:cup", "tourneymachine:wc"]
+
+
+def test_an_event_named_after_its_organizer_matches_a_listing_under_another_account():
+    # 'Legends Winter Classic' is on Tourney Machine under the 'US Lax Events' account (52 teams registered, 2026-12-02)
+    import datetime as dt
+    from collectors.event_match import Event, score
+    d = dt.date(2026, 12, 5)
+    tm = Event(name="Legends Winter Classic", start=d, state="CA", organizer="US Lax Events", sites={"ose"}, teams=52)
+    site = Event(name="Winter Classic", start=d, state="CA", organizer="Legends", sites={"ose"})
+    assert score(tm, site)["decision"] == score(site, tm)["decision"] == "confirmed"
+    other = Event(name="Apex Winter Classic", start=d, state="CA", organizer="Apex", sites={"ose"})
+    assert score(other, site)["decision"] == "no_match"

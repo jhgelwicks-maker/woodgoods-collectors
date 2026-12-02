@@ -1094,7 +1094,11 @@ def unsent(ready, export, today=None, max_age=28, refresh=300):
     _d = lambda v: str(v)[:10] if v else None
     out, stale = [], []
     for c in ready:
-        pair = [k for k in (c["app_dedupe_key"], c.get("organizer_dedupe_key"), c.get("matched_dedupe_key")) if k in decided]
+        k = c["app_dedupe_key"]
+        # the decided row itself, or the other row of the pair a person settled. This year's Tourney Machine listing,
+        # matched later, which takes over from both with live registrations (takes_over), still goes.
+        pair = [k] if k in decided else [] if c.get("takes_over") else [
+            p for p in (c.get("organizer_dedupe_key"), c.get("matched_dedupe_key")) if p in decided]
         if pair:
             u = decided[pair[0]]
             moved = any(_d(c.get(a)) and _d(u.get(b)) and _d(c.get(a)) != _d(u.get(b))

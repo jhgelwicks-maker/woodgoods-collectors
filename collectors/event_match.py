@@ -118,8 +118,13 @@ def score(past: Event, cur: Event):
 
     # organizer: strongest single signal when both sides know it
     po, co = _canon_org(past.organizer), _canon_org(cur.organizer)
+    # an event named after the other side's organizer is theirs, whatever account lists it: 'Legends Winter Classic' on
+    # Tourney Machine under 'US Lax Events' is Legends' Winter Classic (52 teams registered; scored -6 'different
+    # organizer' and missed until 2026-12-02)
+    named = lambda org, ev: len(org) >= 4 and set(org.split()) <= core_tokens(ev.name)
     if po and co:
         if po == co: s += 4; anchors.add("organizer"); reasons.append("same organizer +4")
+        elif named(po, cur) or named(co, past): s += 4; anchors.add("organizer"); reasons.append("organizer named in the event's name +4")
         else: s -= 6; reasons.append(f"different organizer ({po} vs {co}) -6")
 
     # state: different state only allowed when the organizer matches
