@@ -544,9 +544,9 @@ def test_rows_no_organizer_site_confirms_get_a_grey_badge(tmp_path):
     scraped = [{**org("Empire of The Sun", D(30), "Panama City Beach", "FL"), "source": "wg-victory", "source_event_id": "eots"}]
     _run(tmp_path, [unseen, ours, tm], scraped, history=[{"id": "h9", "start_date": (TODAY - dt.timedelta(days=314)).isoformat()}])
     recs = {r["app_dedupe_key"]: r for r in json.load(open(tmp_path / "report.checks.json"))}
-    assert recs["recurrence:h9"]["badge"] == "⚪ Predicted from last year · not listed yet" and recs["recurrence:h9"]["status"] == "unchecked"
+    assert recs["recurrence:h9"]["badge"] == "⚫ No Tourney Machine data for this year · no event information on any website yet" and recs["recurrence:h9"]["status"] == "unchecked"
     assert "last year's Tourney Machine event" in recs["recurrence:h9"]["badge_description"]
-    assert recs["recurrence:h8"]["badge"] == "⚪ Predicted from last year · not on organizer site yet"
+    assert recs["recurrence:h8"]["badge"] == "⚫ No Tourney Machine data for this year · not on the organizer's website yet"
     # a Tourney Machine listing is the organizer's own posting: green, not 'not checked' (Space Needle Shootout, 2026-12-01)
     assert recs["tourneymachine:h7"]["badge"] == "🟢 Listed by the organizer · Tourney Machine" and recs["tourneymachine:h7"]["status"] == "confirmed"
 
@@ -576,3 +576,35 @@ def test_a_crawled_row_named_after_its_organizer_is_hidden(tmp_path):
     assert by["org-top-threat-tournaments:tt-dec6"]["replaced_by"] == "org-top-threat-tournaments:north-pole"
     assert by["org-top-threat-tournaments:tt-oct30"]["retire"] and "named after the organizer" in by["org-top-threat-tournaments:tt-oct30"]["badge"]
     # a one-event site named for its tournament is never touched, even in a week its site was not read
+
+
+def test_old_crawled_rows_the_crawl_no_longer_produces(tmp_path):
+    # rows sent by the one-off crawl of 2026-10-30 kept their October badges ('Possible match, check · last checked Oct 30')
+    old = (TODAY - dt.timedelta(days=33)).isoformat()
+    row = lambda src, key, name, start, city=None, state=None, url=None: {
+        "source": src, "dedupe_key": f"{src}:{key}", "name": name, "sport": "lacrosse", "status": "new", "start_date": start,
+        "end_date": start, "city": city, "state": state, "listing_url": url, "last_seen_at": old, "organizer_name": src[4:]}
+    app = [row("org-mll", "cc-old", "Christmas Classic", D(18)),                                   # moved a day
+           row("org-mll", "cc-new", "Christmas Classic", D(17)),
+           row("org-usb", "usbc", "United States Box Lacrosse Championships", D(270), "Utica", "NY"),   # renamed
+           row("org-usb", "usnc", "US Box Lacrosse National Championship", D(270), "Utica", "NY"),
+           row("org-tri", "league", "Indoor League At Turf City", D(2), url="https://tri.test/gone"),   # page now 404
+           row("org-fus", "jam", "Holiday Jam Elite 6's", D(18), "Chester", "PA", url="https://fus.test/jam"),  # not found
+           row("org-fus", "fresh", "Spring Invitational", D(160)),
+           {**row("org-fus", "recent", "Winter Classic", D(30), url="https://fus.test/gone"), "last_seen_at": TODAY.isoformat()},
+           row("org-cap", "cbc", "Capital Box Classic", D(70), url="https://cap.test/x")]              # site not reached
+    _write(tmp_path / "event_candidates.jsonl", app)
+    cr = lambda src, sid, name, start, cs=(): {"source": src, "source_event_id": sid, "name": name, "start_date": L._date(start),
+                                              "end_date": L._date(start), "city_states": list(cs)}
+    crawled = [cr("org-mll", "cc-new", "Christmas Classic", D(17)),
+               cr("org-usb", "usnc", "US Box Lacrosse National Championship", D(270), ["Utica, NY"]),
+               cr("org-fus", "fresh", "Spring Invitational", D(160)), cr("org-tri", "x", "Other", D(40))]
+    lines, recs = L.stale_crawled_records(tmp_path, crawled, set(), TODAY, "now", gone=lambda u: u and u.endswith("/gone"))
+    by = {r["app_dedupe_key"]: r for r in recs}
+    assert by["org-mll:cc-old"]["replaced_by"] == "org-mll:cc-new" and by["org-mll:cc-old"]["status"] == "superseded"
+    assert by["org-usb:usbc"]["replaced_by"] == "org-usb:usnc"
+    assert by["org-tri:league"]["retire"] is True
+    assert by["org-fus:jam"]["badge"].startswith("⚫ Not found on the organizer's website lately · last seen ")
+    assert by["org-fus:jam"]["status"] == "unchecked"
+    # this week's rows, a row missed only once, and a site the crawl didn't reach are left alone
+    assert not {"org-mll:cc-new", "org-usb:usnc", "org-fus:fresh", "org-fus:recent", "org-cap:cbc"} & set(by)

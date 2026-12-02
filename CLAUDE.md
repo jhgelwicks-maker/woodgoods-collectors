@@ -91,7 +91,12 @@ collectors whose required key is missing.
   sends their matched/plainly-new events, then runs `tools/lacrosse_match_report.py` on the 14 scrapers' rows (artifact from
   the woodgoods_lacrosse step) + the crawl's `sent.jsonl` and sends the badge records. Crawled (org-) rows never count as
   'gone' or make an event 'not on organizer site' (the crawl reads a few pages per site). Unchanged badges last sent over
-  28 days ago are resent (oldest 300 a week) so the app's 'last checked' date stays within a month.
+  28 days ago are resent (oldest 300 a week) so the app's 'last checked' date stays within a month. Rows nothing confirms yet (predictions, sheet rows) get a dark grey ⚫ badge: 'No Tourney Machine data for
+  this year · no event information on any website yet' (or 'not on the organizer's website yet' when we read that site). The badge report also reads the whole crawl
+  (`--crawled crawl/events.jsonl`, since 2026-12-02): crawled rows the app has but this week's send held back get a fresh
+  badge; older crawled rows the crawl no longer produces are hidden as old copies (same name within a week, or same day
+  and town), retired when their own page is a 404 while the site loads, else after 14 days unseen get '⚫ Not found on
+  the organizer's website lately · last seen <date>' (sites the crawl didn't reach are left alone).
   A prediction (placeholder) whose event the organizer has since listed on Tourney Machine (names agree, same
   facility/town, within a week, one to one) is hidden behind that listing (`superseded` + `replaced_by`; the listing's
   record carries `replaces` + last year's `history_ids`). 24 hidden on 2026-11-30 (Space Needle Shootout 2025 etc.). A scrape

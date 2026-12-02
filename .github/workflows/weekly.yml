@@ -122,4 +122,4 @@ jobs:
         run: |
           mode=""; [ -f rows/lacrosse_rows.jsonl ] || mode="--matched-only"
           python tools/lacrosse_match_report.py --export-dir export --scraped rows/lacrosse_rows.jsonl crawl/sent.jsonl \
-            --out out/lacrosse_match.csv $mode --send
+            --crawled crawl/events.jsonl --out out/lacrosse_match.csv $mode --send

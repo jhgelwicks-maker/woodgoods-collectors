@@ -604,6 +604,81 @@ def leftover_records(pairs, now):
     return lines, recs
 
 
+def page_gone(url, timeout=20):
+    """True only when the event's own page is gone (404/410) while its site's homepage loads: a site that is down, slow
+    or blocking us proves nothing. The Tri-State indoor league page, sent 2026-10-30, was a 404 by 2026-12-02."""
+    import requests
+    from urllib.parse import urlsplit
+    if not url: return False
+    ua = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124 Safari/537.36"}
+    try:
+        if requests.get(url, headers=ua, timeout=timeout).status_code not in (404, 410): return False
+        u = urlsplit(url)
+        return requests.get(f"{u.scheme}://{u.netloc}/", headers=ua, timeout=timeout).status_code == 200
+    except Exception:
+        return False
+
+
+def stale_crawled_records(export_dir, crawled, have, today, now, gone=page_gone, stale_days=14):
+    """Upcoming crawled (org-) rows the app has that this week's crawl didn't produce, whose badge would otherwise keep
+    the date of the run that sent them (Indoor League At Turf City: 'Possible match, check · last checked Oct 30').
+    crawled = every event this week's crawl read (crawl/events.jsonl, sent or held). Each such row is
+      - an old copy, hidden behind this week's row of the same organizer that the app has: same name within a week
+        (Christmas Classic Dec 20 -> Dec 19) or same day in the same town (renamed: 'United States Box Lacrosse
+        Championships' -> 'US Box Lacrosse National Championship', Utica, Sep 4);
+      - retired when its own event page is gone (404) and the site loads;
+      - else, once unseen for stale_days, a dark grey 'not found lately' badge: the crawl reads a few pages per site, so
+        not finding an event isn't proof it's gone, but its old green/yellow badge would claim a check that didn't happen."""
+    app = [json.loads(l) for l in open(export_dir / "event_candidates.jsonl")]
+    in_app = {a.get("dedupe_key") for a in app}
+    keys = {f"{r['source']}:{r['source_event_id']}" for r in crawled}
+    reached = {r["source"] for r in crawled}
+    base = lambda n: re.sub(r"[^a-z0-9]", "", SITE_NOTE.sub("", n or "").lower())
+    cur = defaultdict(list)                            # this week's rows the app has, by organizer
+    for r in crawled:
+        if f"{r['source']}:{r['source_event_id']}" in in_app: cur[r["source"]].append(r)
+    lines, recs = [], []
+    for a in app:
+        k = a.get("dedupe_key")
+        if (not str(a.get("source") or "").startswith("org-") or k in keys or k in have
+                or a.get("status") in ("duplicate", "stale") or not (a.get("sport") or "").lower().startswith("lacrosse")):
+            continue
+        s0, e0 = _date(a.get("start_date")), _date(a.get("end_date"))
+        if not s0 or (e0 or s0) < today: continue
+        town = _town_key(_city_state(a)[0])
+        twin = [r for r in cur.get(a["source"], []) if (base(r["name"]) == base(a.get("name")) and abs((_date(r["start_date"]) - s0).days) <= 7)
+                or (town and _date(r["start_date"]) == s0 and _town_key(_city_state(r)[0]) == town)]
+        seen = _date(str(a.get("last_seen_at") or "")[:10])
+        rec = {"app_dedupe_key": k, "tags": [], "checked_at": now, "organizer": a.get("organizer_name"),
+               "organizer_event_name": a.get("name"), "organizer_start": a.get("start_date"),
+               "organizer_end": a.get("end_date"), "organizer_url": a.get("listing_url")}
+        if len(twin) == 1:
+            r = twin[0]; key = f"{r['source']}:{r['source_event_id']}"
+            status, bdg = "OLD COPY", "⚪ Old copy · replaced by the current organizer row"
+            means = f"An earlier read of {r['name']} ({place(r)}) from the organizer's website; hidden in favour of {key}."
+            rec.update(status="superseded", replaced_by=key)
+        elif seen and (today - seen).days < stale_days:
+            continue                                   # missed once: wait a week before saying anything
+        elif gone(a.get("listing_url")):
+            status, bdg = "GONE FROM ORGANIZER SITE", "⚪ No longer on organizer website"
+            means = "Came from the organizer's website; that event page no longer exists (renamed, moved or cancelled); hidden."
+            rec.update(status="not_on_organizer_site", retire=True)
+        elif a["source"] in reached:
+            when = f"{seen:%b} {seen.day}" if seen else "an earlier run"
+            status, bdg = "NOT FOUND LATELY", f"⚫ Not found on the organizer's website lately · last seen {when}"
+            means = (f"Read from the organizer's website on {when}; our weekly read of that site hasn't found it since, so "
+                     "its date and place aren't confirmed. It may still be listed on a page we don't read.")
+            rec.update(status="unchecked")
+        else:
+            continue                                   # the crawl didn't reach this site this week: nothing new to say
+        rec.update(badge=bdg, badge_description=means, details=means)
+        recs.append(rec)
+        lines.append({"status": status, "badge": bdg, "badge_description": means, "details": means,
+                      "organizer": a.get("organizer_name"), "event": a.get("name"), "start": a.get("start_date"),
+                      "end": a.get("end_date"), "place": place(a), "organizer_url": a.get("listing_url"), "app_dedupe_key": k})
+    return lines, recs
+
+
 def placed(r):
     """Does an organizer row name a real place: a venue (not 'Multiple Locations', 'DE and PA', TBD) or a town?"""
     v = r.get("venue_name") or ""
@@ -706,6 +781,9 @@ def main(argv=None):
     ap.add_argument("--export-dir", type=pathlib.Path)
     ap.add_argument("--scraped", type=pathlib.Path, nargs="+", help="jsonl of organizer-site rows from an earlier run: "
                     "woodgoods_lacrosse (wg-) and/or the found-sites crawl's sent.jsonl (org-); a missing file is skipped")
+    ap.add_argument("--crawled", type=pathlib.Path, help="every event this week's found-sites crawl read (crawl/events.jsonl, sent "
+                    "or held): crawled rows the app already has get a fresh badge, and older crawled rows it no longer "
+                    "finds are hidden as copies, retired when their page is gone, or marked 'not found lately'")
     ap.add_argument("--out", type=pathlib.Path)
     ap.add_argument("--send-one", metavar="DEDUPE_KEY", help="send the badge record(s) for one app event to the app (a test)")
     ap.add_argument("--send-event", metavar="NAME", help="send every badge record of one organizer event (all its sites and the "
@@ -721,6 +799,13 @@ def main(argv=None):
     out.parent.mkdir(parents=True, exist_ok=True)
 
     scr = scraped_rows(args.scraped, today)
+    crawled = scraped_rows([args.crawled], today) if args.crawled and args.crawled.exists() else []
+    if crawled:
+        # a crawled event the app already has but this week's send held back (a weak match): its badge would keep the
+        # date of the run that first sent it (Lehigh Laxfest, 'last checked Oct 30'). Never ones the app lacks.
+        in_app = {json.loads(l).get("dedupe_key") for l in open(export / "event_candidates.jsonl")}
+        got = {f"{r['source']}:{r['source_event_id']}" for r in scr}
+        scr += [r for r in crawled if f"{r['source']}:{r['source_event_id']}" in in_app - got]
     if not args.scraped:                                   # keep what was scraped so a rerun can skip the 5-minute crawl
         with open(out.with_suffix(".scraped.jsonl"), "w") as f:
             for r in scr: f.write(json.dumps(r, default=str) + "\n")
@@ -917,6 +1002,12 @@ def main(argv=None):
     lines += old_lines; checks += old_recs
     for x in old_lines: counts[x["status"]] += 1
 
+    # crawled rows from earlier runs that this week's crawl didn't produce: old copies, dead pages, 'not found lately'
+    if crawled:
+        st_lines, st_recs = stale_crawled_records(export, crawled, {c["app_dedupe_key"] for c in checks}, today, now)
+        lines += st_lines; checks += st_recs
+        for x in st_lines: counts[x["status"]] += 1
+
     # predictions the organizer has since listed on Tourney Machine: hidden behind that listing
     have = {c["app_dedupe_key"] for c in checks}
     twins = tm_twins(app, A, have)
@@ -934,7 +1025,7 @@ def main(argv=None):
           f"'listed by the organizer' badge; not checked: {sum(c['status'] == 'unchecked' for c in unchecked)} app rows get a grey badge")
 
     order = ["CONFIRMED", "DATE CONFIRMED", "PLACE DIFFERS", "DATE MOVED", "DATE CONFLICT", "REVIEW", "NOT ON ORGANIZER SITE",
-             "NEW SITE", "NEW", "OLD COPY", "GONE FROM ORGANIZER SITE"]
+             "NEW SITE", "NEW", "OLD COPY", "GONE FROM ORGANIZER SITE", "NOT FOUND LATELY"]
     lines.sort(key=lambda x: (order.index(x["status"]), str(x.get("organizer") or ""), str(x.get("start") or x.get("app_start"))))
     with open(out, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols); w.writeheader(); w.writerows(lines)
@@ -1059,9 +1150,10 @@ def twin_records(app, twins, now):
 
 
 def unchecked_records(app, have, scraped_orgs, now):
-    """A grey badge for each upcoming lacrosse row no organizer website confirms or contradicts: a placeholder ('Predicted
-    from last year'), a Tourney Machine listing or a manual-sheet row. 'Not on organizer site yet' when we scrape the
-    organizer and its site doesn't list the event (yet), 'not checked' when we don't scrape that organizer."""
+    """A dark grey badge for each upcoming lacrosse row no organizer website confirms or contradicts: a placeholder ('No
+    Tourney Machine data for this year') or a manual-sheet row. 'Not on the organizer's website yet' when we read the
+    organizer's site and it doesn't list the event, 'no event information on any website yet' otherwise. Tourney Machine
+    listings are green (the organizer's own posting)."""
     out = []
     for a in app:
         if a["dedupe_key"] in have or a.get("status") == "duplicate":
@@ -1069,9 +1161,10 @@ def unchecked_records(app, have, scraped_orgs, now):
         org = canon_org(a.get("organizer_name")) or canon_org(org_from_name(a.get("name")))
         ours = bool(org) and org in scraped_orgs
         kind = a["_kind"]
-        lead = {"placeholder": "Predicted from last year", "tm": "Tourney Machine listing", "sheet": "Manual sheet"}.get(kind, "Listing")
-        # it WAS checked, every week: 'not checked' read as if nothing looked (2026-12-02). Say what was searched and found.
-        tail = "not on organizer site yet" if ours else ("not listed yet" if kind == "placeholder" else "not confirmed")
+        # it WAS checked, every week: 'not checked' read as if nothing looked (2026-12-02). The badge says what was searched
+        # and found nothing; dark grey (⚫) = no information yet, apart from the light grey of hidden/replaced rows (Justin)
+        where = "Not on the organizer's website yet" if ours else "No event information on any website yet"
+        bdg = f"⚫ No Tourney Machine data for this year · {where[0].lower()}{where[1:]}" if kind == "placeholder" else f"⚫ {where}"
         last = f" ({a['_last_year']})" if a.get("_last_year") else ""
         what = {"placeholder": f"Dates and place copied from last year's Tourney Machine event{last} (+364 days).",
                 "tm": "Listed on Tourney Machine by its organizer.", "sheet": "Entered by hand in App data(manual-lacrosse-sheet)."}.get(kind, "")
@@ -1094,7 +1187,7 @@ def unchecked_records(app, have, scraped_orgs, now):
                         "organizer_end": a.get("end_date"), "organizer_url": a.get("listing_url"), "app_start": a.get("start_date"),
                         "organizer_scraped": ours})
             continue
-        out.append({"app_dedupe_key": a["dedupe_key"], "status": "unchecked", "badge": f"⚪ {lead} · {tail}",
+        out.append({"app_dedupe_key": a["dedupe_key"], "status": "unchecked", "badge": bdg,
                     "badge_description": f"{what} {why}".strip(), "details": why, "tags": [], "checked_at": now,
                     "organizer": a.get("organizer_name"), "app_start": a.get("start_date"),
                     "guessed_from": str(a["_last_year"]) if a.get("_last_year") else None, "organizer_scraped": ours})
