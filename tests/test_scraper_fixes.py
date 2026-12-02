@@ -522,3 +522,11 @@ def test_a_scraper_event_gets_its_venue_from_its_own_page_but_never_the_office()
     office = "ML8 Events 200 Biscayne Boulevard Way, Unit 3204 Miami, FL 33131"
     assert Dt.page_venue("The Spotlight October 16, 2027 Venue TBA " + office, None, office) is None
     assert Dt.page_venue("Summer Cup 975 Westtown Rd, West Chester, PA 19382", "MD") is None      # another state: not this event's
+
+
+def test_a_facility_named_just_before_the_town():
+    from collectors.organizers import extract as X
+    assert X.venue_before_town("Tribz CA Tournament July 10 - 11, 2027 OC Great Park Irvine, CA", "Irvine, CA") == "OC Great Park"
+    assert X.venue_before_town("Boys Summer Slam Westtown School West Chester, PA", "West Chester, PA") == "Westtown School"
+    assert X.venue_before_town("Register now for our event in Irvine, CA", "Irvine, CA") is None
+    assert X.venue_before_town("Hotels near the Park Irvine, CA", "Irvine, CA") is None

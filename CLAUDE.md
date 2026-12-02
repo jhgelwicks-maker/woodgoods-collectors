@@ -124,7 +124,9 @@ collectors whose required key is missing.
   ('Rock Hill, SC' -> the event page's title) are never event names.
   An event page without an address: its own 'Venue'/'Location'/'Directions' sub-page is read (Top Threat); a town is never a venue name.
   The 18 scrapers (adapters/details.py fill_venues) take a missing venue from the event's own page too: the name printed
-  before the address the scraper read, else the first address in the event's state that isn't the office (2026-12-02). A new event whose name doesn't say tournament/cup/... still goes when it
+  before the address the scraper read, else the first address in the event's state that isn't the office (2026-12-02).
+  Crawled pages also give a facility named just before the event's town ('OC Great Park Irvine, CA'), and a homepage that
+  fails to load is retried once (Southern Edge lost all 5 events to one failed load). A new event whose name doesn't say tournament/cup/... still goes when it
   comes from a proper event list (3+ cards on one page, each with its own event page; raw.event_list) and names a town.
   The badge report hides org- rows named after their organizer (old copy of that day's row, else retired) on sites that
   list other events that week.

@@ -206,6 +206,31 @@ def venue_before(text, address):
     return name if 3 <= len(name) <= 80 and (FACILITY_WORD.search(name) or (labelled and len(words) >= 2)) else None
 
 
+# words of an event's name: the venue starts after them ('Boys Summer Slam Westtown School' -> 'Westtown School')
+EVENT_WORD = re.compile(r"(?i)slam|cup|classic|tournaments?|showcases?|invitational|shoot-?out|challenge|championships?|festival|\w*fest|"
+                        r"jamboree|series|league|camps?|clinics?|sixes|6ixes|brawl|bash|draw|games|boys|girls|youth|summer|winter|fall|"
+                        r"spring|session|regional|national|open|showdown|jam|throwdown|duel|battle")
+
+
+def venue_before_town(text, town):
+    """A facility name printed right before the event's town: 'OC Great Park Irvine, CA' -> 'OC Great Park' (Lax OC),
+    'Westtown School West Chester, PA' -> 'Westtown School'. The last word before the town must be a facility word."""
+    city = (town or "").split(",")[0].strip()
+    if not city: return None
+    for m in re.finditer(r"(?<![\w])" + re.escape(city) + r"\b", text or ""):
+        words = text[max(0, m.start() - 90):m.start()].split()[-7:]
+        if not words or not FACILITY_WORD.fullmatch(words[-1].strip(",.:;")): continue
+        j = len(words) - 1
+        while j > 0 and (words[j - 1][:1].isupper() or words[j - 1].lower() in ("&", "of", "at", "the")) \
+                and not NOISE.fullmatch(words[j - 1].strip(",.:;")) and not re.search(r"[,.:;!?|]$", words[j - 1]) \
+                and not EVENT_WORD.fullmatch(words[j - 1].strip(",.:;")):
+            j -= 1
+        while j < len(words) and words[j].lower() in ("&", "of", "at", "the"): j += 1
+        name = " ".join(words[j:]).strip(",.:; ")
+        if 2 <= len(name.split()) <= 6 and name[:1].isupper(): return name
+    return None
+
+
 def find_venue_names(text):
     out = []
     for m in VENUE_LABEL.finditer(text or ""):

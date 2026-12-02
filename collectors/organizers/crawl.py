@@ -687,6 +687,9 @@ def fields_from_text(ev):
     # the event's name read into its town ('South Star Showcase Milton, GA' beside 'Milton, GA', from a page that prints
     # the name and the town on two lines): keep the plain town. Two towns would also mark the event a split venue
     ev["city_states"] = tidy_towns(cs)
+    if not ev["venue_name"] and ev["city_states"]:
+        # 'OC Great Park Irvine, CA': a facility named just before the event's town, no street address (2026-12-02)
+        ev["venue_name"] = _first(lambda t: X.venue_before_town(t, ev["city_states"][0]), block, detail)
     label = None
     for t in (block, detail):
         label, lo, hi, g = X.ages_gender(t, season)
@@ -754,6 +757,11 @@ def crawl_organizer(org, fetch=None, today=None, ai_client=None, ai_model="claud
            "crawled_at": dt.datetime.utcnow().isoformat() + "Z"}
     notes, events = [], []
     home_html = fetch.get(home)
+    if not home_html and hasattr(fetch, "cache"):
+        # one failed load cost Southern Edge all 5 events in a crawl (2026-12-02): wait and try once more
+        time.sleep(20)
+        fetch.cache.pop(home, None)
+        home_html = fetch.get(home)
     if not home_html:
         return {"organizer": rec, "events": [], "pages": fetch.pages, "notes": ["homepage did not load"]}
     found = discover(home_html, home)
