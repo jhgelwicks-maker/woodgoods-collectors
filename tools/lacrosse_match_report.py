@@ -507,9 +507,9 @@ def badge(status, r, a, res, off, pc):
         src = "App data(manual-lacrosse-sheet)" if a.get("_kind") == "sheet" else "a historical event"
         return "⚪ Not on organizer site", f"Loaded from {src}, not on the organizer's website"
     if status == "NEW SITE":
-        return "🔵 New site · organizer website", ("Another venue of an event the app already has; the app doesn't list this "
+        return "🟢 New site · listed on organizer website", ("Another venue of an event the app already has; the app doesn't list this "
                                                   "site yet (the weekly run adds it)")
-    return "🔵 New · organizer website", "On the organizer's website, not in the app yet (the weekly run adds it)"
+    return "🟢 New · listed on organizer website", "Listed on the organizer's own website; new to the app (no earlier listing or prediction to compare)"
 
 
 SITE_NOTE = re.compile(r"\s+[-–—]\s+site\s+\d+$", re.I)
@@ -1111,7 +1111,7 @@ STATUS_RANK = ["confirmed", "date_confirmed", "place_differs", "date_moved", "da
 def check_records(status, bdg, bdesc, details, tags, r, a, res, app_start, now, with_org=True):
     """The badge records for one report line: one for the app's row and one for the organizer's own wg- row, carrying the
     same badge so both copies of a confirmed event show green. An organizer event the app didn't have gets only its own
-    wg- record (🔵 New); a sheet event the organizer doesn't list gets only the app's."""
+    wg- record (🟢 New); a sheet event the organizer doesn't list gets only the app's."""
     code = STATUS_CODE[status]
     org_key = f"{r['source']}:{r['source_event_id']}" if r else None
     city, st = _city_state(r) if r else (None, None)
@@ -1134,7 +1134,7 @@ def check_records(status, bdg, bdesc, details, tags, r, a, res, app_start, now, 
                "app_start": str(r["start_date"]), "days_off": (r["start_date"] - app_start).days if a and app_start else None,
                "match_score": res["score"] if res else None}
         if not a:                                    # the app had nothing for it
-            rec.update(status="new", badge="🔵 New · organizer website",
+            rec.update(status="new", badge="🟢 New · listed on organizer website",
                        badge_description="On the organizer's website; the app had no event for it")
         elif code != "review":
             # this row IS the organizer's website, so its own date and place are right whatever the app's copy got wrong

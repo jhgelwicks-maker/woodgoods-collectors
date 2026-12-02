@@ -92,7 +92,7 @@ def test_badges_and_descriptions(tmp_path):
     assert rows["Bama Bash"]["badge"].startswith("🟢 Date corrected · confirmed · app guessed ")
     assert rows["Bama Bash"]["badge"].endswith("organizer says " + L.fmt_dates(D(200), D(200)))
     assert rows["Bama Bash"]["badge_description"].startswith("Confirmed on the organizer's website for ")
-    assert rows["Victory Tide"]["badge"].startswith("🔵 New")
+    assert rows["Victory Tide"]["badge"].startswith("🟢 New · listed on organizer website")
     assert L.fmt_dates("2027-06-19", "2027-06-20") == "Jun 19–20, 2027"
     assert L.fmt_dates("2027-06-29", "2027-07-01") == "Jun 29 – Jul 1, 2027"
 
@@ -144,7 +144,7 @@ def test_an_extra_organizer_site_is_a_new_site(tmp_path):
     site = lambda k, v, c: {**org(f"The Ivy – Site {k}", D(70), c, "CT", organizer="Trilogy", venue=v), "source_event_id": f"ivy-{k}"}
     rows = _run(tmp_path, app, [site(1, "Yale University", "New Haven"), site(2, "Quinnipiac University", "Hamden")])
     assert rows["The Ivy – Site 1"]["status"] == "CONFIRMED"
-    assert rows["The Ivy – Site 2"]["status"] == "NEW SITE" and rows["The Ivy – Site 2"]["badge"].startswith("🔵 New site")
+    assert rows["The Ivy – Site 2"]["status"] == "NEW SITE" and rows["The Ivy – Site 2"]["badge"].startswith("🟢 New site")
 
 
 def test_same_organizer_alone_is_not_a_match_but_same_words_are(tmp_path):
@@ -174,7 +174,7 @@ def test_badge_records_pair_new_and_one_per_event(tmp_path):
     assert recs["recurrence:h2"]["status"] == "confirmed" and recs["recurrence:h2"]["organizer_dedupe_key"] == "wg-victory:empire-of-the-sun"
     assert recs["wg-victory:empire-of-the-sun"]["status"] == "confirmed"                 # both copies green
     assert recs["wg-victory:empire-of-the-sun"]["matched_dedupe_key"] == "recurrence:h2"
-    assert recs["wg-victory:victory-tide"]["status"] == "new" and recs["wg-victory:victory-tide"]["badge"].startswith("🔵 New")
+    assert recs["wg-victory:victory-tide"]["status"] == "new" and recs["wg-victory:victory-tide"]["badge"].startswith("🟢 New")
     assert len(recs) == 3
 
 
