@@ -608,3 +608,19 @@ def test_old_crawled_rows_the_crawl_no_longer_produces(tmp_path):
     assert by["org-fus:jam"]["status"] == "unchecked"
     # this week's rows, a row missed only once, and a site the crawl didn't reach are left alone
     assert not {"org-mll:cc-new", "org-usb:usnc", "org-fus:fresh", "org-fus:recent", "org-cap:cbc"} & set(by)
+
+
+def test_badges_a_person_settled_in_the_app_are_not_resent(tmp_path):
+    # 'Same event' on Legends Winter Classic turns it green in the app; Monday's run must not send 'Possible match' again
+    held = [{"app_dedupe_key": "recurrence:wc", "status": "confirmed", "badge": "🟢", "user_decision": "same",
+             "user_decided_start": "2026-12-05", "user_decided_end": "2026-12-06", "applied_at": "t"},
+            {"app_dedupe_key": "wg-legends:wc", "status": "review", "badge": "🟡", "applied_at": "t"},
+            {"app_dedupe_key": "wg-legends:cup", "status": "review", "badge": "🟡", "user_decision": "different",
+             "user_decided_start": "2026-12-12", "user_decided_end": "2026-12-13", "applied_at": "t"}]
+    (tmp_path / "event_confirmations.jsonl").write_text("".join(json.dumps(h) + "\n" for h in held))
+    rec = lambda k, s, e, **x: {"app_dedupe_key": k, "status": "review", "badge": "🟡 Possible match, check", "checked_at": "new",
+                                "organizer_start": s, "organizer_end": e, **x}
+    now = [rec("recurrence:wc", "2026-12-05", "2026-12-06", organizer_dedupe_key="wg-legends:wc"),
+           rec("wg-legends:wc", "2026-12-05", "2026-12-06", matched_dedupe_key="recurrence:wc"),   # the other row of the pair
+           rec("wg-legends:cup", "2026-12-19", "2026-12-20")]                                       # the organizer moved it
+    assert [c["app_dedupe_key"] for c in L.unsent(now, tmp_path)] == ["wg-legends:cup"]

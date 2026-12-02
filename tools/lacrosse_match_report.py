@@ -1087,8 +1087,19 @@ def unsent(ready, export, today=None, max_age=28, refresh=300):
     have = {c["app_dedupe_key"]: c for c in map(json.loads, open(f))}
     norm = lambda v: json.dumps(v, default=str, sort_keys=True)
     cutoff = (today or dt.date.today()) - dt.timedelta(days=max_age)
+    # a person settled a 'Possible match' in the app ('Same event' / 'Different event', 2026-12-02): neither row of that
+    # pair gets our record again, or Monday's run would turn the green badge back to yellow. Unless the organizer's dates
+    # have since changed from the ones they decided on: then it goes, and the app shows a date conflict.
+    decided = {k: h for k, h in have.items() if h.get("user_decision")}
+    _d = lambda v: str(v)[:10] if v else None
     out, stale = [], []
     for c in ready:
+        pair = [k for k in (c["app_dedupe_key"], c.get("organizer_dedupe_key"), c.get("matched_dedupe_key")) if k in decided]
+        if pair:
+            u = decided[pair[0]]
+            moved = any(_d(c.get(a)) and _d(u.get(b)) and _d(c.get(a)) != _d(u.get(b))
+                        for a, b in (("organizer_start", "user_decided_start"), ("organizer_end", "user_decided_end")))
+            if not moved: continue
         h = have.get(c["app_dedupe_key"])
         if (h is None or any(norm(v) != norm(h.get(k)) for k, v in c.items() if k != "checked_at")
                 or (not h.get("applied_at") and c["status"] != "unchecked")):
