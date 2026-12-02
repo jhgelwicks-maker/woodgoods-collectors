@@ -208,7 +208,11 @@ def merge_events(events, page_name=None):
             evs = [e for e in evs if e not in lines] + [one]
         out += evs
     merged = []
-    for ev in sorted(out, key=lambda e: -len(e["name"])):
+    # the name kept is the first one: a real name before a label-like one, then the longest ('Girls & Boys Divisions:
+    # U8-High School Parkland, Florida' from a title-less card on Lacrosse Eventures' /events/ page beat 'Florida Summer
+    # Challenge Tournament' from its event page and homepage, and the event was held back as unnamed; 2026-12-02)
+    labelish = lambda n: bool(PAGE_LABEL.search(n) or DIVISION_LINE.search(n))      # 'NC LaxFest Session 2: BOYS' is a real name
+    for ev in sorted(out, key=lambda e: (labelish(e["name"]), -len(e["name"]))):
         twin = next((m for m in merged if same_event(m, ev)), None)
         if twin is None:
             merged.append(ev); continue

@@ -418,6 +418,15 @@ class Supabase:
     def _post(self, body):
         res = requests.post(self.url, headers=self.h, data=json.dumps(body, default=str), timeout=180)
         if res.status_code >= 300 and res.status_code != 207:
+            # since 2026-12-02 the app answers non-200 when only its gate recalculation failed after saving: every row
+            # saved is a success here (resending them one by one would only repeat the save), the failure is logged
+            try:
+                j = res.json()
+            except ValueError:
+                j = None
+            if isinstance(j, dict) and isinstance(j.get("upserted"), int) and j.get("upserted") == j.get("received") and j["upserted"] > 0:
+                log.warning("ingest saved %d rows but replied %s: %s", j["upserted"], res.status_code, str(j.get("gating") or j.get("errors"))[:300])
+                return j
             raise RuntimeError(f"ingest failed {res.status_code}: {res.text[:500]}")
         try:
             return res.json()

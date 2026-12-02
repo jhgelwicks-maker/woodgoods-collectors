@@ -672,3 +672,13 @@ def test_an_events_venue_page_gives_its_address_and_a_town_is_not_a_venue():
     assert ev["city_states"] == ["Milton, GA"]
     assert C.clean_venue("Milton, GA") is None and C.clean_venue("Milton, GA, Milton, GA") is None and C.clean_venue("Bell Memorial Park")
     assert C.tidy_towns(["Hillsborough Township, NJ", "Hillsborough, NJ"]) == ["Hillsborough, NJ"]
+
+
+def test_a_real_name_beats_a_label_like_name_when_copies_merge():
+    # Lacrosse Eventures (2026-12-02): a title-less card's details line vs the event's own name, same date
+    d = dt.date(2027, 6, 12)
+    bad = {"name": "Girls & Boys Divisions: U8-High School Parkland, Florida", "start": d, "end": d + dt.timedelta(days=1),
+           "org": "Lacrosse Eventures", "page": "https://ev.test/events/", "detail": "https://ev.test/event-1/"}
+    good = {"name": "Florida Summer Challenge Tournament", "start": d, "end": d + dt.timedelta(days=1),
+            "org": "Lacrosse Eventures", "page": "https://ev.test/event-1/"}
+    assert [e["name"] for e in C.merge_events([bad, good])] == ["Florida Summer Challenge Tournament"]
