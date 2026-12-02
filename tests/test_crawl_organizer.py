@@ -639,3 +639,20 @@ def test_pages_under_a_tournaments_menu_are_read_and_a_date_badge_is_not_a_title
     blocks = C.event_blocks(f"<html><body>{card}{card.replace('Florida Summer Challenge', 'Statement Lacrosse').replace('June 12th-13th, 2027', 'December 12th-13th, 2026').replace('/event-1/', '/event-2/')}</body></html>",
                             "https://eventures.test/", dt.date(2026, 12, 1))
     assert sorted(b["name"] for b in blocks) == ["Florida Summer Challenge Tournament", "Statement Lacrosse Tournament"]
+
+
+def test_slogans_age_rules_and_town_only_names():
+    # Sand Storm's slogan, US Box's age rule and IWLCA's town-first block (2026-12-01)
+    S = C.SENTENCE_NAME
+    assert S.search("More Than a Tournament. It’s a Festival!") and not S.search("St. Louis Classic") and not S.search("Lax Bash!")
+    rule = "<div><h3>Division Age rule</h3><p>U11 Players cannot turn 11 prior to June 1</p></div>"
+    assert C.event_blocks(rule, "https://usbox.test/tournaments/", dt.date(2026, 12, 1)) == []
+    assert C.label_only("prior to") and C.name_from_url("https://reg.test/5016935-2027-iwlca-southeast-cup") == "2027 Iwlca Southeast Cup"
+    page = "<html><head><title>IWLCA Southeast Cup | IWLCA</title></head><body><h1>IWLCA Southeast Cup</h1><div><h3>Rock Hill, SC</h3><p>June 12 - 13, 2027</p></div></body></html>"
+    class F:
+        pages = 0
+        def get(self, url): return page if url == "https://iwlca.test/tournaments/iwlca-southeast-cup/" else "<html></html>"
+    org = {**ORG, "slug": "iwlca", "name": "IWLCA Recruiting Series", "website": "https://iwlca.test/", "qualifies_vendor": False,
+           "start_pages": ["https://iwlca.test/tournaments/iwlca-southeast-cup/"]}
+    names = [e["name"] for e in C.crawl_organizer(org, fetch=F(), today=dt.date(2026, 12, 1))["events"]]
+    assert names == ["IWLCA Southeast Cup"]

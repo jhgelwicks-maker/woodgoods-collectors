@@ -119,7 +119,9 @@ collectors whose required key is missing.
   the office town (beside the contact email or phone); a grad-year range ('December 5th 2027-2036') is not the year; age
   cutoffs ('born after June 1') and time ranges ('10:00am – 3:00pm') are not events or names; an event named exactly like
   its organizer is kept on a one-event site (Battle in the Ville); pages under a 'Tournaments'/'Events' menu are read as
-  event pages (3+ count as a proper event list); a heading that is only a date (a card's date badge) is not a title. A new event whose name doesn't say tournament/cup/... still goes when it
+  event pages (3+ count as a proper event list); a heading that is only a date (a card's date badge) is not a title.
+  Slogans ('More Than a Tournament. It's a Festival!'), age rules ('cannot turn 11 prior to June 1') and town-only names
+  ('Rock Hill, SC' -> the event page's title) are never event names. A new event whose name doesn't say tournament/cup/... still goes when it
   comes from a proper event list (3+ cards on one page, each with its own event page; raw.event_list) and names a town.
   The badge report hides org- rows named after their organizer (old copy of that day's row, else retired) on sites that
   list other events that week.

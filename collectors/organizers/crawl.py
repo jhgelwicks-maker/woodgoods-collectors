@@ -77,7 +77,7 @@ JUNK_NAME = re.compile(r"(:\s*$)|^(location|locations|dates?|when|where|venue|ad
 # 'Youth (2034/2035)', 'High School and Middle School' (Top Threat's season page, 2026-12-01)
 LABEL_WORD = re.compile(r"\d{1,2}(?::\d\d)?\s*(?:[ap]\.?m\.?)(?![a-z])|\b(?:noon|midnight)\b|\b(?:divisions?|pricing|prices?|costs?|fees?|overview|information|info|details|registration|schedules?|rules|"
                         r"format|ages?|age\s+groups?|levels?|grades?|youth|high\s*school|middle\s*school|varsity|jv|boys|girls|starts?|ends?|begins?|dates?|"
-                        r"and|or|the|to|until|thru)\b|(?:19|20)\d\d|\d+", re.I)
+                        r"and|or|the|to|until|thru|prior|before|after|by)\b|(?:19|20)\d\d|\d+", re.I)
 
 
 def label_only(name):
@@ -142,6 +142,7 @@ def name_from_url(url):
     seg = [x for x in urllib.parse.urlparse(url or "").path.split("/") if x]
     s = re.sub(r"\.\w{2,4}$", "", seg[-1]) if seg else ""
     s = re.sub(r"[-_]+", " ", s).strip()
+    s = re.sub(r"^\d{4,}\s+", "", s)                        # a platform's id in front ('5016935-2027-iwlca-southeast-cup')
     return s.title() if re.search(r"[a-z]{3}", s, re.I) and not re.fullmatch(r"[a-z]{0,3}\d+|event details.*|events?", s, re.I) else None
 
 
@@ -558,7 +559,10 @@ def event_blocks(html, page_url, today=None):
     return _dated_blocks(html, page_url, today, X.DATE_TEXT) or _dated_blocks(html, page_url, today, X.NUM_DATE_FULL)
 
 
-BIRTH_CUTOFF = re.compile(r"\b(?:born|birth\s*(?:days?|dates?)?|dob|cut-?off|age\s+as\s+of)\b[^.;]{0,12}$", re.I)
+BIRTH_CUTOFF = re.compile(r"\b(?:born|birth\s*(?:days?|dates?)?|dob|cut-?off|age\s+as\s+of)\b[^.;]{0,12}$"
+                          r"|\b(?:cannot|can't|may\s+not)\s+turn\s+\d+\b[^.;]{0,15}$", re.I)   # 'U11 players cannot turn 11 prior to June 1'
+# a slogan or sentence, not an event's name: 'More Than a Tournament. It's a Festival!' (Sand Storm); 'St. Louis' is fine
+SENTENCE_NAME = re.compile(r"^(?:\S+\s+){4,}\S*[!?]\s*$|\b[A-Za-z]{3,}\.\s+[A-Z]")
 
 
 def _heads(el):
@@ -627,6 +631,7 @@ def _dated_blocks(html, page_url, today, date_re):
             name, needs_name = name_from_card(el), True
         if not name or NOT_EVENT.search(name) or JUNK_NAME.search(name) or HEADING_NAME.match(name) or re.fullmatch(r"[a-z0-9._\-]{10,}", name): continue   # all-lowercase "apexgirlslaxevents" is a logo; "Laxtoberfest" is an event
         if label_only(name): continue                  # 'Start 12/5/26' on House of Sports' league page is no event
+        if SENTENCE_NAME.search(name): continue
         if len(name.split()) > 10: continue            # a sentence ("Melt the ice and prep your squad ..."), not an event name
         out.append({"name": name, "start": dates[0][0], "end": dates[0][1], "page": page_url, "detail": _detail_link(el, page_url),
                     "text": txt, "how": "page block", "needs_name": needs_name, "lists": {page_url}})
@@ -855,6 +860,11 @@ def crawl_organizer(org, fetch=None, today=None, ai_client=None, ai_model="claud
         # tournament ('Battle in the Ville' on battleintheville.com, Feb 25-28, 2027); kept only on a one-event site
         if not ev["name"] and was and name_key(was) == name_key(org["name"]):
             ev["name"], ev["org_named"] = org["name"], True
+        # a block that starts with its town ('Rock Hill, SC' on IWLCA's Southeast Cup page): the event page's own title
+        if X.CITY_ST.fullmatch(ev["name"] or ""):
+            own = [u for u in (ev.get("detail"), ev["page"]) if u and site_of(u) == site_of(home)]
+            ev["name"] = next((t for t in (page_title(fetch.get(u)) for u in own) if t and not X.CITY_ST.fullmatch(t)), None) \
+                or name_from_url(ev.get("detail") or ev["page"]) or ""
     heading = lambda n: re.fullmatch(r"(?i)home|overview|about|registration|(?:event\s+)?website|schedule", n or "")
     one_event = not any(ev["name"] and not heading(ev["name"]) and not ev.get("org_named") for ev in events)
     for ev in events:
