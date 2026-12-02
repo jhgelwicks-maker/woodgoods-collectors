@@ -491,8 +491,14 @@ def badge(status, r, a, res, off, pc):
         if org_y == app_y:
             app_dates = re.sub(r",\s*\d{4}$", "", app_dates)
             org_dates = org_dates
-        desc = ("Organizer might have changed the date" if status == "DATE MOVED" else
-                f"{SOURCE_NAME.get(a.get('_kind'), 'The app')} disagrees with the organizer's website; the organizer's "
+        if status == "DATE MOVED":
+            # green: the organizer's own website confirms the event, on its own dates, which the app now shows (Priyan,
+            # 2026-12-02: red read as a problem, but the event is confirmed)
+            desc = (f"Confirmed on the organizer's website for {org_dates}; the app's earlier date ({app_dates}, guessed from "
+                    "last year or from another listing) is replaced.")
+            return f"🟢 Date corrected · confirmed · {had} {app_dates}, organizer says {org_dates}", desc
+        # a live Tourney Machine listing or the sheet still disagrees with the organizer's website: two real sources differ
+        desc = (f"{SOURCE_NAME.get(a.get('_kind'), 'The app')} disagrees with the organizer's website; the organizer's "
                 f"site is the only real source")
         return f"🔴 Date corrected · {had} {app_dates}, organizer says {org_dates}", desc
     if status == "REVIEW":
@@ -1064,12 +1070,17 @@ def unchecked_records(app, have, scraped_orgs, now):
         ours = bool(org) and org in scraped_orgs
         kind = a["_kind"]
         lead = {"placeholder": "Predicted from last year", "tm": "Tourney Machine listing", "sheet": "Manual sheet"}.get(kind, "Listing")
-        tail = "not on organizer site yet" if ours else "not checked"
+        # it WAS checked, every week: 'not checked' read as if nothing looked (2026-12-02). Say what was searched and found.
+        tail = "not on organizer site yet" if ours else ("not listed yet" if kind == "placeholder" else "not confirmed")
         last = f" ({a['_last_year']})" if a.get("_last_year") else ""
         what = {"placeholder": f"Dates and place copied from last year's Tourney Machine event{last} (+364 days).",
                 "tm": "Listed on Tourney Machine by its organizer.", "sheet": "Entered by hand in App data(manual-lacrosse-sheet)."}.get(kind, "")
-        why = (f"The organizer's website ({a.get('organizer_name') or org}) doesn't list it yet, so its date and place aren't confirmed."
-               if ours else "No organizer website we check lists this event, so nothing confirms its date or place.")
+        # no date in the text: it would change every week and resend all ~550 grey badges; the app shows checked_at
+        tm_part = "This year's event isn't on Tourney Machine yet, and " if kind == "placeholder" else ""
+        why = (f"{tm_part}{'t' if tm_part else 'T'}he organizer's website ({a.get('organizer_name') or org}) doesn't list it yet, so its date "
+               "and place aren't confirmed." if ours else
+               f"{tm_part}{'n' if tm_part else 'N'}one of the organizer websites we read lists it"
+               + (" (we don't know which organizer runs it)" if not org else "") + ", so its date and place aren't confirmed yet.")
         if kind == "tm":
             # a Tourney Machine listing is the organizer's own posting, with live registrations: the event, its date and
             # its place come from the organizer, so it is green even when no organizer website we read lists it

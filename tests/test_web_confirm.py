@@ -38,7 +38,7 @@ def test_badges_for_found_events():
     row = {"dedupe_key": "recurrence:x", "name": "Airstation Shootout", "start_date": "2027-01-23", "end_date": "2027-01-24"}
     moved = W.badge_record(row, {"url": "https://www.laxocevents.com/airstation-shootout", "status": "date_moved",
                                  "found_start": "2027-01-30", "found_end": "2027-01-31", "query": "q"}, "now")
-    assert moved["badge"] == "🔴 Date corrected · app guessed Jan 23–Jan 24, event website says Jan 30–Jan 31"
+    assert moved["badge"] == "🟢 Date corrected · confirmed · app guessed Jan 23–Jan 24, event website says Jan 30–Jan 31"
     assert moved["status"] == "date_moved" and moved["organizer_url"].endswith("airstation-shootout")
     assert W.badge_record(row, {"url": "https://x.test/", "status": "site_old", "query": "q"}, "now") is None   # stays grey
     assert W.badge_record(row, {"url": None, "status": "not_found", "query": "q"}, "now") is None

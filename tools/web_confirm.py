@@ -216,7 +216,7 @@ def badge_record(row, res, now):
         desc = f"The event's own website ({find.host_of(url)}) lists it the same weekend at the same place."
     elif res["status"] == "date_moved":
         found = fmt(res["found_start"], res["found_end"])
-        code, bdg = "date_moved", f"🔴 Date corrected · app guessed {app}, event website says {found}"
+        code, bdg = "date_moved", f"🟢 Date corrected · confirmed · app guessed {app}, event website says {found}"
         desc = f"The event's own website ({find.host_of(url)}) gives {found}; the app's date ({app}) is a guess from last year."
     elif res["status"] == "site_old":
         return None                                          # last season's page: the row stays grey

@@ -89,9 +89,9 @@ def test_badges_and_descriptions(tmp_path):
                                 org("Victory Tide", D(60), "Little River", "SC")],
                 history=[{"id": "h1", "start_date": last_year.isoformat()}])
     assert rows["Empire of The Sun"]["badge"] == "🟢 Confirmed · organizer website"
-    assert rows["Bama Bash"]["badge"].startswith("🔴 Date corrected · app guessed ")
+    assert rows["Bama Bash"]["badge"].startswith("🟢 Date corrected · confirmed · app guessed ")
     assert rows["Bama Bash"]["badge"].endswith("organizer says " + L.fmt_dates(D(200), D(200)))
-    assert rows["Bama Bash"]["badge_description"] == "Organizer might have changed the date"
+    assert rows["Bama Bash"]["badge_description"].startswith("Confirmed on the organizer's website for ")
     assert rows["Victory Tide"]["badge"].startswith("🔵 New")
     assert L.fmt_dates("2027-06-19", "2027-06-20") == "Jun 19–20, 2027"
     assert L.fmt_dates("2027-06-29", "2027-07-01") == "Jun 29 – Jul 1, 2027"
@@ -208,7 +208,7 @@ def test_organizer_row_is_green_and_both_halves_of_an_event_get_the_badge(tmp_pa
     _run(tmp_path, [sat, sun, own], scraped, history=[{"id": "hs", "start_date": hist}, {"id": "hu", "start_date": hist}])
     recs = {r["app_dedupe_key"]: r for r in json.load(open(tmp_path / "report.checks.json"))}
     assert recs["recurrence:hs"]["status"] == recs["recurrence:hu"]["status"] == "date_moved"
-    assert recs["recurrence:hs"]["badge"].startswith("🔴 Date corrected · app guessed")
+    assert recs["recurrence:hs"]["badge"].startswith("🟢 Date corrected · confirmed · app guessed")
     assert recs["wg-trilogy:vdc"]["status"] == "confirmed" and recs["wg-trilogy:vdc"]["badge"] == "🟢 Confirmed · organizer website"
     assert "corrects the app's date" in recs["wg-trilogy:vdc"]["badge_description"]
 
@@ -544,7 +544,7 @@ def test_rows_no_organizer_site_confirms_get_a_grey_badge(tmp_path):
     scraped = [{**org("Empire of The Sun", D(30), "Panama City Beach", "FL"), "source": "wg-victory", "source_event_id": "eots"}]
     _run(tmp_path, [unseen, ours, tm], scraped, history=[{"id": "h9", "start_date": (TODAY - dt.timedelta(days=314)).isoformat()}])
     recs = {r["app_dedupe_key"]: r for r in json.load(open(tmp_path / "report.checks.json"))}
-    assert recs["recurrence:h9"]["badge"] == "⚪ Predicted from last year · not checked" and recs["recurrence:h9"]["status"] == "unchecked"
+    assert recs["recurrence:h9"]["badge"] == "⚪ Predicted from last year · not listed yet" and recs["recurrence:h9"]["status"] == "unchecked"
     assert "last year's Tourney Machine event" in recs["recurrence:h9"]["badge_description"]
     assert recs["recurrence:h8"]["badge"] == "⚪ Predicted from last year · not on organizer site yet"
     # a Tourney Machine listing is the organizer's own posting: green, not 'not checked' (Space Needle Shootout, 2026-12-01)
