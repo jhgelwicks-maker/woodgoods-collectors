@@ -659,6 +659,16 @@ def _first(fn, *texts):
     return None
 
 
+def tidy_towns(cs):
+    """One entry per town: 'Hillsborough Township, NJ' = 'Hillsborough, NJ', 'VEro Beach, FL' = 'Vero Beach, FL', and
+    'South Star Showcase Milton, GA' (the name read into the town) = 'Milton, GA'. At most 4, first one first."""
+    plain = lambda c: re.sub(r"(?i)\s+(?:township|twp\.?)(?=, [A-Z]{2}$)", "", c)
+    seen = {}
+    for c in (plain(c) for c in cs or []): seen.setdefault(c.lower(), c)
+    cs = list(seen.values())
+    return [c for c in cs if not any(o != c and c.endswith(" " + o) for o in cs)][:4]
+
+
 def fields_from_text(ev):
     """Fill venue/address/city/ages/gender/teams/times without overwriting what structured data gave.
     The event's own listing block is trusted before its detail page, whose menus mention every other event."""
@@ -676,12 +686,7 @@ def fields_from_text(ev):
     cs = list(dict.fromkeys((ev.get("city_states") or []) + cs))
     # the event's name read into its town ('South Star Showcase Milton, GA' beside 'Milton, GA', from a page that prints
     # the name and the town on two lines): keep the plain town. Two towns would also mark the event a split venue
-    # 'Hillsborough Township, NJ' beside 'Hillsborough, NJ' is one town too
-    plain = lambda c: re.sub(r"(?i)\s+(?:township|twp\.?)(?=, [A-Z]{2}$)", "", c)
-    seen_cs = {}
-    for c in (plain(c) for c in cs): seen_cs.setdefault(c.lower(), c)        # 'VEro Beach, FL' = 'Vero Beach, FL'
-    cs = list(seen_cs.values())
-    ev["city_states"] = [c for c in cs if not any(o != c and c.endswith(" " + o) for o in cs)][:4]
+    ev["city_states"] = tidy_towns(cs)
     label = None
     for t in (block, detail):
         label, lo, hi, g = X.ages_gender(t, season)
@@ -886,6 +891,7 @@ def crawl_organizer(org, fetch=None, today=None, ai_client=None, ai_model="claud
     for ev in events:
         fields_from_text(ev)
         drop_office_town(ev, offices)
+        if not ev.get("address"): venue_page(ev, fetch, home, offices)
     # the organizer's own address (page footer) lands on every event: drop a city found on the homepage and on 80%+ of
     # events, unless it is an event's only city (ML8's Miami office was every event's first city)
     if len(events) >= 3:
@@ -925,11 +931,36 @@ def crawl_organizer(org, fetch=None, today=None, ai_client=None, ai_model="claud
     return {"organizer": rec, "events": events, "pages": fetch.pages, "notes": notes}
 
 
+VENUE_LINK = re.compile(r"(?i)^\s*(?:the\s+)?(?:venue|venues|location|locations|directions|facility|fields?|field\s+map|where)\s*$")
+
+
+def venue_page(ev, fetch, home, offices=()):
+    """An event whose own page gives no address may have a 'Venue' page of its own, below the event's address (Top
+    Threat: /event/merry-laxmas-7v7-south-pole-ga/venue-10/ -> 'Bell Memorial Park, 15245 Bell Park Dr, Milton, GA
+    30004'). Read it for the address and the venue name; a town printed with the office's postal line is not it."""
+    page = ev.get("page") or ""
+    base = urllib.parse.urlparse(page).path.rstrip("/") + "/"
+    if site_of(page) != site_of(home) or base == "/": return
+    for u, text in links(fetch.get(page) or "", page):
+        if not VENUE_LINK.match(text or "") or site_of(u) != site_of(home) or not urllib.parse.urlparse(u).path.startswith(base): continue
+        t = _text(BeautifulSoup(fetch.get(u) or "", "lxml"))
+        addr = next((a for a in X.find_addresses(t) if not any(c.split(",")[0] in a for c in offices)), None)
+        if not addr: continue
+        ev["address"] = addr
+        venue = clean_venue(X.venue_before(t, addr) or "") or clean_venue(next(iter(X.find_venue_names(t)), "") or "")
+        if venue and not clean_venue(ev.get("venue_name") or ""): ev["venue_name"] = venue
+        town = X.find_city_states(addr)
+        if town: ev["city_states"] = tidy_towns(town + (ev.get("city_states") or []))
+        return
+
+
 def clean_venue(v):
     """A venue name, or None for text that only sits where a venue would ('Finals will be 2/8 Soccer Dome')."""
     v = re.sub(r"[^\w\s&'’.,()\-–—/#]", "", v or "").strip(" ,-–—")
     v = re.split(r"\s+\d{3,}\s", v)[0].strip(" ,")       # 'Kirigan Cellars 11550 Watsonville Rd ...': the street goes in the address
     if re.match(r"\d", v): return None                   # a street address, not a venue name
+    # a town is not a venue: 'Milton, GA' (Top Threat's card) showed as 'Venue: Milton, GA, Milton, GA' (2026-12-02)
+    if re.fullmatch(r"(?:[A-Z][\w.'’ \-]*,\s*[A-Z]{2}\b,?\s*)+", v.strip()) or X.CITY_ST.fullmatch(v.strip()): return None
     if not v or len(v) > 70 or re.search(r"\b(will|must|please|click|register|finals?|tbd|to be announced)\b|\d+/\d+", v, re.I): return None
     return v
 

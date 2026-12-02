@@ -177,20 +177,33 @@ FACILITY_WORD = re.compile(r"\b(park|parks|complex|fields?|center|centre|\w*plex
 
 
 NOISE = re.compile(r"\b(submit|apply|application|register|registration|purchase|buy|video|map|maps|click|details|info|tickets?|"
-                   r"directions|parking|view|more|learn|here|world-class|venue|location|address|showcase|tournament)\b", re.I)
+                   r"directions|parking|view|more|learn|here|world-class|venues?|locations?|address|maps?|showcase|tournament)\b", re.I)
 
 
 def venue_before(text, address):
     """The facility name printed just before its street address: 'Capelli Sport Complex 1659 Wayside Rd ...'."""
     i = (text or "").find(address or "\0")
     if i <= 0: return None
-    before = re.split(r"(?:\d{4}|[.:!?|•()@])\s*", text[max(0, i - 120):i])[-1].strip(" ,-–")
+    seg = text[max(0, i - 120):i]
+    # labels between the name and the street: 'Elgin Sports Park, Chicago, IL - FIELD MAP 709 Sports Way'
+    seg = re.sub(r"(?i)[\s\-–:|]*(?:field\s+map|map|get\s+directions|directions)\s*[\-–:]?\s*$", "", seg)
+    parts = [p for p in re.split(r"(?:\d{4}|[.:!?|•()@])\s*", seg) if p.strip(" ,-–")]
+    if not parts: return None
+    before = parts[-1].strip(" ,-–")                  # 'Ford Fields: 700 South Frontage Road' -> the piece before the colon
+    # the town after the name: 'UMass Amherst, Amherst, Massachusetts 300 Massachusetts Ave'
+    before = re.sub(rf",\s*[A-Z][\w.' ]+(?:,\s*(?:{_ST}|{_STNAME}))?\s*$|,\s*(?:{_ST}|{_STNAME})\s*$", "", before).strip(" ,-–")
     words = before.split()[-7:]
     cut = max((k for k, x in enumerate(words) if NOISE.fullmatch(x)), default=-1)
-    words = words[cut + 1:]                           # 'Purchase Video Proving Grounds' -> 'Proving Grounds' 
+    labelled = cut >= 0 and re.fullmatch(r"(?i)locations?|venues?|directions|address", words[cut] or "")
+    words = words[cut + 1:]                           # 'Purchase Video Proving Grounds' -> 'Proving Grounds'
     while words and not words[0][:1].isupper(): words = words[1:]
+    # shouted labels before a mixed-case name ('COMING SOON Ford Fields')
+    while len(words) > 1 and words[0].isupper() and len(words[0]) > 2 and any(not w.isupper() for w in words[1:]): words = words[1:]
+    h = len(words) // 2
+    if h and len(words) % 2 == 0 and words[:h] == words[h:]: words = words[:h]       # 'Ford Fields Ford Fields'
     name = " ".join(words)
-    return name if 3 <= len(name) <= 80 and FACILITY_WORD.search(name) else None
+    # a name right after 'Location' / 'Venue' is the venue even without a facility word ('Location Galway Downs')
+    return name if 3 <= len(name) <= 80 and (FACILITY_WORD.search(name) or (labelled and len(words) >= 2)) else None
 
 
 def find_venue_names(text):

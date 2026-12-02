@@ -656,3 +656,19 @@ def test_slogans_age_rules_and_town_only_names():
            "start_pages": ["https://iwlca.test/tournaments/iwlca-southeast-cup/"]}
     names = [e["name"] for e in C.crawl_organizer(org, fetch=F(), today=dt.date(2026, 12, 1))["events"]]
     assert names == ["IWLCA Southeast Cup"]
+
+
+def test_an_events_venue_page_gives_its_address_and_a_town_is_not_a_venue():
+    # Top Threat (2026-12-02): the event page says only 'Milton, GA'; its own Venue page has the park and address
+    ev_url = "https://tt.test/event/merry-laxmas-7v7-south-pole-ga/"
+    pages = {ev_url: '<html><body><h1>Merry Laxmas South Pole</h1><p>Milton, GA</p><p>12/5/2026 - 12/6/2026</p>'
+                     '<a href="/event/merry-laxmas-7v7-south-pole-ga/venue-10/">Venue</a><a href="/locations/">Locations</a></body></html>',
+             ev_url + "venue-10/": "<html><body><h2>Venue</h2><p>Bell Memorial Park</p><p>15245 Bell Park Dr, Milton, GA 30004</p></body></html>"}
+    class F:
+        def get(self, url): return pages.get(url)
+    ev = {"name": "Merry Laxmas South Pole", "page": ev_url, "venue_name": "Milton, GA", "city_states": ["Milton, GA"]}
+    C.venue_page(ev, F(), "https://tt.test/")
+    assert ev["address"] == "15245 Bell Park Dr, Milton, GA 30004" and ev["venue_name"] == "Bell Memorial Park"
+    assert ev["city_states"] == ["Milton, GA"]
+    assert C.clean_venue("Milton, GA") is None and C.clean_venue("Milton, GA, Milton, GA") is None and C.clean_venue("Bell Memorial Park")
+    assert C.tidy_towns(["Hillsborough Township, NJ", "Hillsborough, NJ"]) == ["Hillsborough, NJ"]

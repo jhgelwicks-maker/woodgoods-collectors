@@ -121,7 +121,10 @@ collectors whose required key is missing.
   its organizer is kept on a one-event site (Battle in the Ville); pages under a 'Tournaments'/'Events' menu are read as
   event pages (3+ count as a proper event list); a heading that is only a date (a card's date badge) is not a title.
   Slogans ('More Than a Tournament. It's a Festival!'), age rules ('cannot turn 11 prior to June 1') and town-only names
-  ('Rock Hill, SC' -> the event page's title) are never event names. A new event whose name doesn't say tournament/cup/... still goes when it
+  ('Rock Hill, SC' -> the event page's title) are never event names.
+  An event page without an address: its own 'Venue'/'Location'/'Directions' sub-page is read (Top Threat); a town is never a venue name.
+  The 18 scrapers (adapters/details.py fill_venues) take a missing venue from the event's own page too: the name printed
+  before the address the scraper read, else the first address in the event's state that isn't the office (2026-12-02). A new event whose name doesn't say tournament/cup/... still goes when it
   comes from a proper event list (3+ cards on one page, each with its own event page; raw.event_list) and names a town.
   The badge report hides org- rows named after their organizer (old copy of that day's row, else retired) on sites that
   list other events that week.

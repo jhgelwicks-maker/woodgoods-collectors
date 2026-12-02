@@ -497,3 +497,28 @@ def test_event_ages_ignore_the_events_own_year():
     assert event_ages(None, None, "2026 Fall Court Classic", nov)[1:3] == (None, None)       # just the event's year
     assert event_ages(None, None, "Boys 2027 - 2036 Fall Brawl", nov)[1:3] == (2027, 2036)
     assert event_ages("2026 (3); 2029 (5)", None, "Winter League", nov)[1:3] == (2029, 2029)    # 2026 grads have left
+
+
+def test_venue_names_printed_before_an_address():
+    # organizer event pages (2026-12-02): the venue sits before the street address in several shapes
+    from collectors.organizers import extract as X
+    vb = X.venue_before
+    assert vb("Date & Time June 12 - 13, 2027 Location Galway Downs 38801 Los Corralitos Rd Temecula, CA 92592",
+              "38801 Los Corralitos Rd Temecula, CA 92592") == "Galway Downs"
+    assert vb("05 Maps & Locations Elgin Sports Park, Chicago, IL - FIELD MAP 709 Sports Way, Elgin, IL 60123",
+              "709 Sports Way, Elgin, IL 60123") == "Elgin Sports Park"
+    assert vb("2027 VAIL FIELD ASSIGNMENTS COMING SOON Ford Fields Ford Fields: 700 South Frontage Road E Vail, CO 81657",
+              "700 South Frontage Road E Vail, CO 81657") == "Ford Fields"
+    assert vb("PrimeTime Shootout Location & Directions UMass Amherst, Amherst, Massachusetts 300 Massachusetts Ave, Amherst MA 01003",
+              "300 Massachusetts Ave, Amherst MA 01003") == "UMass Amherst"
+    assert vb("Dates: June 5-6, 2027 Location: 337 E Mt Gallant Rd, Rock Hill, SC 29730", "337 E Mt Gallant Rd, Rock Hill, SC 29730") is None
+    assert vb("Capelli Sport Complex 1659 Wayside Rd, Tinton Falls, NJ", "1659 Wayside Rd, Tinton Falls, NJ") == "Capelli Sport Complex"
+
+
+def test_a_scraper_event_gets_its_venue_from_its_own_page_but_never_the_office():
+    from adapters import details as Dt
+    page = "Platinum Cup June 5-6, 2027 DE Turf Sports Complex 4000 Bay Road Frederica, DE 19963 Hotels: 56 Baltimore Avenue, Rehoboth Beach, DE"
+    assert Dt.page_venue(page, "DE") == ("DE Turf Sports Complex", "4000 Bay Road Frederica, DE 19963", "Frederica", "DE")
+    office = "ML8 Events 200 Biscayne Boulevard Way, Unit 3204 Miami, FL 33131"
+    assert Dt.page_venue("The Spotlight October 16, 2027 Venue TBA " + office, None, office) is None
+    assert Dt.page_venue("Summer Cup 975 Westtown Rd, West Chester, PA 19382", "MD") is None      # another state: not this event's

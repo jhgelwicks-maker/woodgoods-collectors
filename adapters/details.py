@@ -173,4 +173,48 @@ def enrich(collector, events):
             ev.age_range = grad_years(text, ev.start_date)
         if not ev.contacts:
             ev.contacts = page_contacts(text, domains)
+    fill_venues(collector, events, shared, domains)
     return events
+
+
+OFFICE_LINE = re.compile(r"(?i)\b(?:unit|suite|ste\.?|p\.?\s?o\.?\s+box)\b")
+
+
+def page_venue(text, state=None, office=""):
+    """(venue name or None, address, town, ST) from an event's own page: the first street address that isn't the
+    organizer's office (a suite/unit/PO box, or an address its homepage prints) and lies in the event's state."""
+    from collectors.organizers import extract as X
+    from collectors.organizers.crawl import clean_venue
+    for addr in X.find_addresses(text):
+        if OFFICE_LINE.search(addr) or (office and addr in office): continue
+        cs = X.find_city_states(addr)
+        town, st = cs[0].rsplit(", ", 1) if cs else (None, None)
+        if state and st and st != state: continue
+        return clean_venue(X.venue_before(text, addr) or ""), addr, town, st
+    return None
+
+
+def fill_venues(collector, events, shared, domains):
+    """A venue for an event the scraper gave only a town: from the event's own page (Adrenaline's Platinum Cup page names
+    '4000 Bay Road Frederica, DE 19963'; 2026-12-02). Never from a page several events share (a listing), never the
+    organizer's office (ML8's 'Unit 3204, Miami' on every page), never an address in another state."""
+    base = lambda u: (u or "").split("#")[0]
+    office = ""
+    for d in domains:
+        try: office += " " + full_text(collector.get(f"https://{d}/") or "")
+        except Exception: pass  # noqa: BLE001
+    from collectors.organizers import extract as X
+    from collectors.organizers.crawl import clean_venue
+    for ev in events:
+        if ev.venue or ev.sites or not ev.source_url or shared.get(base(ev.source_url), 0) > 1: continue
+        try: text = full_text(collector.get(ev.source_url))
+        except Exception: continue  # noqa: BLE001
+        if ev.address:
+            # the scraper read the address but not the name printed before it ('DE Turf Sports Complex 4000 Bay Road ...')
+            ev.venue = clean_venue(X.venue_before(text, ev.address) or "") or ev.venue
+            continue
+        got = page_venue(text, ev.state, office)
+        if not got: continue
+        venue, addr, town, st = got
+        ev.address, ev.venue = addr, venue
+        ev.city, ev.state = ev.city or town, ev.state or st
